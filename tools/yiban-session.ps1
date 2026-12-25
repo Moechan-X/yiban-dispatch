@@ -143,10 +143,18 @@ function Invoke-AccountLogin {
     }
     $mod = New-Object byte[] 128
     [Array]::Copy($der, $mo, $mod, 0, 128)
-    $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
-    $rsa.ImportParameters((New-Object System.Security.Cryptography.RSAParameters -Property @{ Modulus = $mod; Exponent = [byte[]](1, 0, 1) }))
-    $encPwd = [Convert]::ToBase64String($rsa.Encrypt([Text.Encoding]::UTF8.GetBytes($password), $false))
-    $rsa.Dispose()
+    # 用 RSA.Create() 而不是 RSACryptoServiceProvider：后者在 Linux / .NET Core（GitHub runner）不可用，
+    # RSA.Create() 在 Windows PowerShell 5.1 与 PowerShell 7 均可用。
+    $pars = New-Object System.Security.Cryptography.RSAParameters
+    $pars.Modulus = $mod
+    $pars.Exponent = [byte[]](1, 0, 1)
+    $rsa = [System.Security.Cryptography.RSA]::Create()
+    try {
+        $rsa.ImportParameters($pars)
+        $encPwd = [Convert]::ToBase64String($rsa.Encrypt([Text.Encoding]::UTF8.GetBytes($password), $false))
+    } finally {
+        $rsa.Dispose()
+    }
 
     # 2) 查询图像测试题类型（type=0 数美）并求解得到 rid / yt
     $cap = Get-ShumeiLoginCaptcha -session $session
