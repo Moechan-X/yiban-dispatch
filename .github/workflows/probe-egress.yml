@@ -123,13 +123,13 @@ jobs:
             code=$(curl -sS -L -m 25 -A "$UA" -o /tmp/b -D /tmp/h -w '%{http_code}' "$url") || code=000
             echo "cors $label code=$code body=$(head -c 200 /tmp/b | tr '\n' ' ')"
           done <<EOF
-allorigins|https://api.allorigins.win/raw?url=$T
-codetabs|https://api.codetabs.com/v1/proxy?quest=https://ymm.yiban.cn/mm/security/getToken
-corsproxy_io|https://corsproxy.io/?url=$T
-cors_lol|https://api.cors.lol/?url=https://ymm.yiban.cn/mm/security/getToken
-thingproxy|https://thingproxy.freeboard.io/fetch/https://ymm.yiban.cn/mm/security/getToken
-jina|https://r.jina.ai/https://ymm.yiban.cn/mm/security/getToken
-EOF
+          allorigins|https://api.allorigins.win/raw?url=$T
+          codetabs|https://api.codetabs.com/v1/proxy?quest=https://ymm.yiban.cn/mm/security/getToken
+          corsproxy_io|https://corsproxy.io/?url=$T
+          cors_lol|https://api.cors.lol/?url=https://ymm.yiban.cn/mm/security/getToken
+          thingproxy|https://thingproxy.freeboard.io/fetch/https://ymm.yiban.cn/mm/security/getToken
+          jina|https://r.jina.ai/https://ymm.yiban.cn/mm/security/getToken
+          EOF
 
       - name: 5-free-proxy-list-cn
         continue-on-error: true
