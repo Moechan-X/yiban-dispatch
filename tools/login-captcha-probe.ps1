@@ -74,27 +74,31 @@ $sw.Stop()
 Write-Output ("C direct autosolve ok=$($a.ok) ms=$($sw.ElapsedMilliseconds) err=$($a.error)")
 
 # ---------- D. 模拟登录前半段：代理取登录页 + RSA 加密 + 代理取题 + 浏览器直连 fverify ----------
-if ($good.Count -gt 0) {
+$dTry = 0
+foreach ($px in $good) {
+    if ($dTry -ge 3) { break }
+    $dTry++
+    $proxy = 'http://' + $px.Trim()
+    $env:YIBAN_PROXY = $proxy
+    $PSDefaultParameterValues['Invoke-WebRequest:Proxy'] = $proxy
+    $PSDefaultParameterValues['Invoke-RestMethod:Proxy'] = $proxy
     try {
-        $proxy = 'http://' + $good[0].Trim()
-        $env:YIBAN_PROXY = $proxy
-        $PSDefaultParameterValues['Invoke-WebRequest:Proxy'] = $proxy
-        $PSDefaultParameterValues['Invoke-RestMethod:Proxy'] = $proxy
         $sess = New-Object Microsoft.PowerShell.Commands.WebRequestSession
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         $page = Invoke-WebRequest -Uri 'https://www.yiban.cn/login' -UserAgent $script:YbUA -WebSession $sess -UseBasicParsing -TimeoutSec 20
         $km = [regex]::Match($page.Content, "data-keys='([^']+)'")
         if (-not $km.Success) { $km = [regex]::Match($page.Content, 'data-keys="([^"]+)"') }
         $tm = [regex]::Match($page.Content, 'data-keys-time=.([0-9\.]+)')
-        Write-Output ("D1 login page http=$($page.StatusCode) len=$($page.Content.Length) hasKeys=$($km.Success) hasTime=$($tm.Success)")
+        Write-Output ("D[$dTry] $($px.Trim()) login page http=$($page.StatusCode) len=$($page.Content.Length) hasKeys=$($km.Success) hasTime=$($tm.Success)")
         if (-not $km.Success -or -not $tm.Success) { throw 'login page missing data-keys/data-keys-time' }
         $enc = ConvertTo-YibanRsaPassword -PublicKey $km.Groups[1].Value -Password 'probe-only-password'
-        Write-Output ("D2 rsa encrypt ok len=$($enc.Length)")
+        Write-Output ("D[$dTry] rsa encrypt ok len=$($enc.Length)")
         $cap = Get-ShumeiLoginCaptcha -session $sess
         $sw.Stop()
         $ytLen = ([string]$cap.yt).Length
-        Write-Output ("D3 Get-ShumeiLoginCaptcha ok=$($cap.ok) rid=$([string]$cap.rid) ytLen=$ytLen ms=$($sw.ElapsedMilliseconds) err=$([string]$cap.error)")
+        Write-Output ("D[$dTry] Get-ShumeiLoginCaptcha ok=$($cap.ok) rid=$([string]$cap.rid) ytLen=$ytLen ms=$($sw.ElapsedMilliseconds) err=$([string]$cap.error)")
+        if ($cap.ok) { break }
     } catch {
-        Write-Output ("D ERR: " + $_.Exception.Message)
+        Write-Output ("D[$dTry] ERR: " + $_.Exception.Message)
     }
 }
