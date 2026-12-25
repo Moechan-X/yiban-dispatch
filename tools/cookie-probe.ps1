@@ -1,93 +1,95 @@
-$ErrorActionPreference = 'Continue'
+﻿$ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 $root = Split-Path -Parent $PSScriptRoot
-
-$webCookie = (Get-Content (Join-Path $root 'build/cookie_web.txt') -Raw -Encoding UTF8).Trim()
-$ymmCookie = (Get-Content (Join-Path $root 'build/cookie_ymm.txt') -Raw -Encoding UTF8).Trim()
-$tok = (Get-Content (Join-Path $root 'build/token_web.txt') -Raw -Encoding UTF8).Trim()
-$UAweb = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7997.130 Safari/537.36'
-$UAapp = 'Mozilla/5.0 (Linux; Android 14; 22081281AC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.6723.86 Mobile Safari/537.36 yiban_android/5.2.4;webank/h5face;webank/2.0'
-
-function New-Session([string]$cookie, [string]$hostName) {
-    $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-    foreach ($pair in ($cookie -split ';\s*')) {
-        $kv = $pair -split '=', 2
-        if ($kv.Count -ne 2 -or $kv[0].Trim() -eq '') { continue }
-        try { $s.Cookies.Add((New-Object System.Net.Cookie($kv[0].Trim(), $kv[1].Trim(), '/', $hostName))) } catch { }
-    }
-    return $s
+. (Join-Path $PSScriptRoot 'yiban-session.ps1')
+if ($PSVersionTable.PSVersion.Major -ge 6) {
+    $PSDefaultParameterValues['Invoke-WebRequest:SkipHeaderValidation'] = $true
+    $PSDefaultParameterValues['Invoke-RestMethod:SkipHeaderValidation'] = $true
 }
-function Get-Thumb([string]$cookie) {
-    foreach ($pair in ($cookie -split ';\s*')) {
-        $kv = $pair -split '=', 2
-        if ($kv.Count -eq 2 -and $kv[0].Trim() -like '.thumbcache_*') { return ('B' + [Uri]::UnescapeDataString($kv[1].Trim())) }
-    }
+
+$oldTok = ''
+try { $oldTok = (Get-Content (Join-Path $root 'build/token_web.txt') -Raw -Encoding UTF8).Trim() } catch { }
+$webCookie = ''
+try { $webCookie = (Get-Content (Join-Path $root 'build/cookie_web.txt') -Raw -Encoding UTF8).Trim() } catch { }
+$UAapp = 'Mozilla/5.0 (Linux; Android 14; 22081281AC) AppleWebKit/537.36 yiban_android/5.2.4;webank/h5face;webank/2.0'
+$UAweb = $script:YbUA
+
+function Get-SessionToken($s) {
+    $c = $s.Cookies.GetCookies([Uri]'https://www.yiban.cn/') | Where-Object { $_.Name -eq 'yiban_user_token' } | Select-Object -First 1
+    if ($c) { return [string]$c.Value }
     return ''
 }
-
-function P([string]$label, [string]$proxy) {
-    # ---- 1. www getLogin：拿 data.user.token ----
-    $tok2 = ''
-    try {
-        $sp = @{ Uri = 'https://www.yiban.cn/ajax/my/getLogin'; TimeoutSec = 20; UseBasicParsing = $true; WebSession = (New-Session $webCookie 'www.yiban.cn'); Headers = @{ 'User-Agent' = $UAweb; 'X-Requested-With' = 'XMLHttpRequest'; 'Referer' = 'https://www.yiban.cn/' } }
-        if ($proxy) { $sp['Proxy'] = $proxy }
-        $r = Invoke-WebRequest @sp
-        $j = $r.Content | ConvertFrom-Json
-        $tok2 = [string]$j.data.user.token
-        Write-Output ("[$label] getLogin http=$($r.StatusCode) isLogin=$($j.data.isLogin) tok2len=$($tok2.Length) tok2IsHex=$($tok2 -match '^[0-9a-fA-F]+$') sameAsFile=$($tok2 -ceq $tok)")
-    } catch { Write-Output ("[$label] getLogin ERR: $($_.Exception.Message)") }
-
-    # ---- 2. ymm feed：用 getLogin 返回的 token 替换 cookie 里的 yiban_user_token ----
-    if ($tok2 -ne '') {
-        try {
-            $ck2 = $ymmCookie -replace 'yiban_user_token=[^;]+', ('yiban_user_token=' + $tok2)
-            $sp = @{ Uri = 'https://ymm.yiban.cn/mm/index/index?offset=0&count=20'; TimeoutSec = 20; UseBasicParsing = $true; WebSession = (New-Session $ck2 'ymm.yiban.cn'); Headers = @{ 'User-Agent' = $UAweb; 'platform' = 'yiban_web'; 'Accept' = 'application/json, text/plain, */*'; 'Referer' = 'https://ymm.yiban.cn/'; 'smdid' = (Get-Thumb $ymmCookie) } }
-            if ($proxy) { $sp['Proxy'] = $proxy }
-            $r = Invoke-WebRequest @sp
-            $j = $r.Content | ConvertFrom-Json
-            Write-Output ("[$label] ymm.feed(tok2) http=$($r.StatusCode) status=$($j.status) code=$($j.code) msg=$($j.message) listCount=$(@($j.data.list).Count)")
-        } catch { Write-Output ("[$label] ymm.feed(tok2) ERR: $($_.Exception.Message)") }
-    }
-
-    # ---- 3. m.checkin：用 tok2，三种 UA 写法 ----
-    $t = if ($tok2 -ne '') { $tok2 } else { $tok }
-    $uri = 'https://m.yiban.cn/api/v4/checkin/question?access_token=' + $t
-    $h = @{ 'clientType' = '1'; 'appVersion' = '5.2.4'; 'platform' = 'android'; 'Accept' = 'application/json' }
-    # 3a: -Headers 里带 User-Agent（与 yiban-app.ps1 当前写法一致）
-    try {
-        $sp = @{ Uri = $uri; TimeoutSec = 20; UseBasicParsing = $true; Headers = ($h + @{ 'User-Agent' = $UAapp }) }
-        if ($proxy) { $sp['Proxy'] = $proxy }
-        $r = Invoke-WebRequest @sp
-        $j = $r.Content | ConvertFrom-Json
-        Write-Output ("[$label] m.checkin(tok2,headers-UA) http=$($r.StatusCode) response=$($j.response) msg=$($j.message)")
-    } catch { Write-Output ("[$label] m.checkin(tok2,headers-UA) ERR: $($_.Exception.Message)") }
-    # 3b: -UserAgent 参数
-    try {
-        $sp = @{ Uri = $uri; TimeoutSec = 20; UseBasicParsing = $true; Headers = $h; UserAgent = $UAapp }
-        if ($proxy) { $sp['Proxy'] = $proxy }
-        $r = Invoke-WebRequest @sp
-        $j = $r.Content | ConvertFrom-Json
-        Write-Output ("[$label] m.checkin(tok2,param-UA) http=$($r.StatusCode) response=$($j.response) msg=$($j.message)")
-    } catch { Write-Output ("[$label] m.checkin(tok2,param-UA) ERR: $($_.Exception.Message)") }
-    # 3c: 用 tolower 风格 UA（去分号）确认不是 token 问题
-    try {
-        $ua3 = $UAapp -replace ';', ' '
-        $sp = @{ Uri = $uri; TimeoutSec = 20; UseBasicParsing = $true; Headers = ($h + @{ 'User-Agent' = $ua3 }) }
-        if ($proxy) { $sp['Proxy'] = $proxy }
-        $r = Invoke-WebRequest @sp
-        $j = $r.Content | ConvertFrom-Json
-        Write-Output ("[$label] m.checkin(tok2,plain-UA) http=$($r.StatusCode) response=$($j.response) msg=$($j.message)")
-    } catch { Write-Output ("[$label] m.checkin(tok2,plain-UA) ERR: $($_.Exception.Message)") }
+function Show-Tok([string]$label, [string]$t) {
+    if ([string]::IsNullOrEmpty($t)) { Write-Output ("[$label] token=none"); return }
+    $same = [string]::Equals($t, $oldTok, [StringComparison]::Ordinal)
+    Write-Output ("[$label] tokenLen=" + $t.Length + " sameAsFile=" + $same)
+}
+function CookieNames($s) {
+    $names = $s.Cookies.GetCookies([Uri]'https://www.yiban.cn/') | ForEach-Object { $_.Name } | Sort-Object -Unique
+    return (($names | Select-Object -First 12) -join ',')
 }
 
 $goodFile = Join-Path $root 'build/proxy/good.txt'
 $good = @()
 if (Test-Path $goodFile) { $good = @(Get-Content $goodFile -Encoding UTF8 | Where-Object { $_.Trim() -ne '' }) }
-Write-Output ("good proxies=" + $good.Count)
+Write-Output ("good proxies=" + $good.Count + " oldTokLen=" + $oldTok.Length)
+
 $i = 0
 foreach ($px in $good) {
     if ($i -ge 2) { break }
     $i++
-    P ("proxy$i") ('http://' + $px.Trim())
+    $proxy = 'http://' + $px.Trim()
+    $env:YIBAN_PROXY = $proxy
+    $PSDefaultParameterValues['Invoke-WebRequest:Proxy'] = $proxy
+    $PSDefaultParameterValues['Invoke-RestMethod:Proxy'] = $proxy
+    Write-Output ("===== proxy$i $($px.Trim()) =====")
+    $s = Get-CookieSession -CookieFile (Join-Path $root 'build/cookie_web.txt')
+    if (-not $s) { Write-Output 'no session'; continue }
+    $tok0 = Get-SessionToken $s
+    Show-Tok 'initial-cookie' $tok0
+
+    # 1) 首页：观察会话 cookie 是否被续期/重发
+    try {
+        $r = Invoke-WebRequest -Uri 'https://www.yiban.cn/' -UserAgent $UAweb -WebSession $s -UseBasicParsing -TimeoutSec 20
+        $sc = [string]$r.Headers['Set-Cookie']
+        $tok1 = Get-SessionToken $s
+        Write-Output ("home http=$($r.StatusCode) len=$($r.Content.Length) setCookieHasToken=$($sc -match 'yiban_user_token=') tokChanged=$(-not [string]::Equals($tok1,$tok0,[StringComparison]::Ordinal))")
+        Show-Tok 'home-after' $tok1
+        Write-Output ("home cookies: " + (CookieNames $s))
+    } catch { Write-Output ("home ERR: " + $_.Exception.Message) }
+
+    # 2) getLogin：确认会话是否有效，观察 cookie 是否变化
+    try {
+        $h = @{ 'User-Agent' = $UAweb; 'X-Requested-With' = 'XMLHttpRequest'; 'Referer' = 'https://www.yiban.cn/' }
+        $r = Invoke-WebRequest -Uri 'https://www.yiban.cn/ajax/my/getLogin' -Headers $h -WebSession $s -UseBasicParsing -TimeoutSec 15
+        $j = $r.Content | ConvertFrom-Json
+        $sc = [string]$r.Headers['Set-Cookie']
+        $tok2 = Get-SessionToken $s
+        $ut = ''
+        if ($j.data -and $j.data.user) { $ut = [string]$j.data.user.token }
+        Write-Output ("getLogin http=$($r.StatusCode) isLogin=$($j.data.isLogin) dataTokenLen=$($ut.Length) setCookieHasToken=$($sc -match 'yiban_user_token=') tokChanged=$(-not [string]::Equals($tok2,$tok0,[StringComparison]::Ordinal))")
+        Show-Tok 'getLogin-after' $tok2
+    } catch { Write-Output ("getLogin ERR: " + $_.Exception.Message) }
+
+    # 3) 登录页：若会话有效，可能被重定向到首页；观察是否仍含 data-keys 以及是否下发 token
+    try {
+        $r = Invoke-WebRequest -Uri 'https://www.yiban.cn/login' -UserAgent $UAweb -WebSession $s -UseBasicParsing -TimeoutSec 20
+        $sc = [string]$r.Headers['Set-Cookie']
+        $tok3 = Get-SessionToken $s
+        Write-Output ("loginPage http=$($r.StatusCode) len=$($r.Content.Length) hasKeys=$($r.Content -match 'data-keys=') setCookieHasToken=$($sc -match 'yiban_user_token=') tokChanged=$(-not [string]::Equals($tok3,$tok0,[StringComparison]::Ordinal))")
+        Show-Tok 'loginPage-after' $tok3
+    } catch { Write-Output ("loginPage ERR: " + $_.Exception.Message) }
+
+    # 4) 用当前会话里的 yiban_user_token 调 m.yiban.cn，看是否已经被续成有效 token
+    $nowTok = Get-SessionToken $s
+    if ($nowTok) {
+        try {
+            $h = @{
+                'User-Agent' = $UAapp; 'clientType' = '1'; 'appVersion' = '5.2.4'; 'platform' = 'android'; 'Accept' = 'application/json'
+            }
+            $r = Invoke-WebRequest -Uri ('https://m.yiban.cn/api/v4/checkin/question?access_token=' + $nowTok) -Headers $h -UseBasicParsing -TimeoutSec 20
+            $j = $r.Content | ConvertFrom-Json
+            Write-Output ("m.checkin http=$($r.StatusCode) response=$($j.response) message=$([string]$j.message)")
+        } catch { Write-Output ("m.checkin ERR: " + $_.Exception.Message) }
+    }
 }
-P 'direct' $null
