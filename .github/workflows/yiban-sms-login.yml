@@ -1,0 +1,103 @@
+name: yiban-sms-login
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'send=发送短信验证码; verify=用 secret YIBAN_SMS_CODE 里的验证码完成登录并执行每日任务'
+        required: true
+        default: 'send'
+        type: choice
+        options:
+          - send
+          - verify
+
+permissions:
+  contents: write
+
+concurrency:
+  group: yiban-daily
+  cancel-in-progress: false
+
+jobs:
+  sms-login:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 写入登录会话（Secrets，可选）
+        shell: bash
+        env:
+          COOKIE_WEB: ${{ secrets.YIBAN_COOKIE_WEB }}
+          COOKIE_YMM: ${{ secrets.YIBAN_COOKIE_YMM }}
+          TOKEN_WEB: ${{ secrets.YIBAN_TOKEN_WEB }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          if [ -n "$COOKIE_WEB" ]; then printf '%s' "$COOKIE_WEB" > build/cookie_web.txt; fi
+          if [ -n "$COOKIE_YMM" ]; then printf '%s' "$COOKIE_YMM" > build/cookie_ymm.txt; fi
+          if [ -n "$TOKEN_WEB" ]; then printf '%s' "$TOKEN_WEB" > build/token_web.txt; fi
+
+      - name: 扫描中国大陆出口代理
+        shell: bash
+        run: |
+          bash tools/yiban-proxy-scan.sh build/proxy || true
+          wc -l build/proxy/good.txt 2>/dev/null || true
+
+      - name: 短信登录（send=发码 / verify=验码+登录）
+        shell: bash
+        env:
+          YIBAN_ACCOUNT: ${{ secrets.YIBAN_ACCOUNT }}
+          YIBAN_PASSWORD: ${{ secrets.YIBAN_PASSWORD }}
+          YIBAN_SMS_CODE: ${{ secrets.YIBAN_SMS_CODE }}
+          YIBAN_SMS_MODE: ${{ inputs.mode }}
+        run: |
+          set -u
+          tried=0
+          rc=1
+          while IFS= read -r p; do
+            [ -z "$p" ] && continue
+            pc="$(curl -sS -m 8 --proxy "http://$p" -A 'Mozilla/5.0' -H 'platform: yiban_web' -o /dev/null -w '%{http_code}' 'https://ymm.yiban.cn/mm/security/getToken' 2>/dev/null)" || pc=000
+            [ "$pc" = "200" ] || continue
+            tried=$((tried + 1))
+            echo "=== sms-login mode=$YIBAN_SMS_MODE 代理 $p (第 $tried 个) $(date '+%F %T') ==="
+            export YIBAN_PROXY="http://$p"
+            rc=0
+            pwsh -NoProfile -File tools/yiban-cloud-sms.ps1 || rc=$?
+            echo "rc=$rc"
+            if [ "$rc" -eq 0 ]; then break; fi
+            if [ "$rc" -eq 10 ] || [ "$rc" -eq 13 ]; then exit "$rc"; fi
+            if [ "$tried" -ge 6 ]; then echo "已尝试 $tried 个代理均失败"; exit 12; fi
+            rc=1
+          done < build/proxy/good.txt
+          if [ "$rc" -ne 0 ]; then echo "短信登录未成功（rc=$rc）"; exit 12; fi
+
+      - name: verify 成功后执行每日任务
+        if: ${{ inputs.mode == 'verify' && success() }}
+        shell: bash
+        env:
+          YIBAN_ACCOUNT: ${{ secrets.YIBAN_ACCOUNT }}
+          YIBAN_PASSWORD: ${{ secrets.YIBAN_PASSWORD }}
+        run: |
+          set -u
+          bash tools/yiban-cloud-run.sh
+
+      - name: 提交状态（state + status.json）
+        if: ${{ always() && inputs.mode == 'verify' }}
+        shell: bash
+        run: |
+          set -u
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f build/yiban_run_state.json 2>/dev/null || true
+          git add -f status.json 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "状态无变化"
+            exit 0
+          fi
+          git commit -m "chore: 更新运行状态 $(date -u +%FT%TZ)"
+          git push
