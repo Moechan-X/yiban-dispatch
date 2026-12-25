@@ -1,35 +1,17 @@
 {
-    "requestedAt":  "2026-12-25T14:33:34Z",
-    "runId":  "51800355543",
-    "attempt":  "1",
-    "event":  "workflow_dispatch",
-    "state":  "succeeded",
-    "exitCode":  0,
-    "failed":  false,
-    "startedAt":  "2026-12-25T14:34:12Z",
-    "finishedAt":  "2026-12-25T14:34:15Z",
-    "elapsedSec":  3,
-    "stages":  [
-                   {
-                       "title":  "每日签到",
-                       "code":  0
-                   },
-                   {
-                       "title":  "点赞",
-                       "code":  0
-                   },
-                   {
-                       "title":  "评论",
-                       "code":  0
-                   },
-                   {
-                       "title":  "发帖",
-                       "code":  0
-                   },
-                   {
-                       "title":  "当前网薪",
-                       "code":  0
-                   }
-               ],
-    "dryRun":  false
+  "updatedAt": "2026-12-25T16:03:28Z",
+  "mode": "github-actions-cloud-proxy",
+  "runId": "51811355019",
+  "state": "partial",
+  "complete": false,
+  "reason": "token_expired_no_credentials",
+  "date": "2026-12-25",
+  "counts": {
+    "signin": 1,
+    "like": 30,
+    "comment": 30,
+    "post": 20
+  },
+  "attempts": 0,
+  "elapsedSec": 49
 }
