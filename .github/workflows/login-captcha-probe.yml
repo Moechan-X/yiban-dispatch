@@ -1,0 +1,29 @@
+name: login-captcha-probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 扫描代理
+        shell: bash
+        run: |
+          bash tools/yiban-proxy-scan.sh build/proxy || true
+          echo "---- good.txt ----"
+          cat build/proxy/good.txt 2>/dev/null || true
+
+      - name: 测试登录页 + 数美图像题自动求解（不提交登录）
+        shell: bash
+        run: |
+          pwsh -NoProfile -File tools/login-captcha-probe.ps1
