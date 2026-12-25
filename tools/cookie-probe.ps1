@@ -25,30 +25,59 @@ function Get-Thumb([string]$cookie) {
     return ''
 }
 
-function T-Probe([string]$label, [string]$proxy) {
-    $p = @{ TimeoutSec = 20; UseBasicParsing = $true }
-    if ($proxy) { $p['Proxy'] = $proxy }
-    $sweb = New-Session $webCookie 'www.yiban.cn'
-    $symm = New-Session $ymmCookie 'ymm.yiban.cn'
+function P([string]$label, [string]$proxy) {
+    # ---- 1. www getLogin：拿 data.user.token ----
+    $tok2 = ''
     try {
-        $r = Invoke-WebRequest @p -Uri 'https://www.yiban.cn/ajax/my/getLogin' -Headers @{ 'User-Agent' = $UAweb; 'X-Requested-With' = 'XMLHttpRequest'; 'Referer' = 'https://www.yiban.cn/' } -WebSession $sweb
+        $sp = @{ Uri = 'https://www.yiban.cn/ajax/my/getLogin'; TimeoutSec = 20; UseBasicParsing = $true; WebSession = (New-Session $webCookie 'www.yiban.cn'); Headers = @{ 'User-Agent' = $UAweb; 'X-Requested-With' = 'XMLHttpRequest'; 'Referer' = 'https://www.yiban.cn/' } }
+        if ($proxy) { $sp['Proxy'] = $proxy }
+        $r = Invoke-WebRequest @sp
         $j = $r.Content | ConvertFrom-Json
-        $keys = ($j.data.PSObject.Properties.Name -join ',')
-        $ukeys = @()
-        if ($j.data.user) { $ukeys = ($j.data.user.PSObject.Properties.Name -join ',') }
-        Write-Output ("[$label] www.getLogin http=$($r.StatusCode) isLogin=$($j.data.isLogin) dataKeys=$keys userKeys=$ukeys")
-    } catch { Write-Output ("[$label] www.getLogin ERR: $($_.Exception.Message)") }
-    $smdid = Get-Thumb $ymmCookie
+        $tok2 = [string]$j.data.user.token
+        Write-Output ("[$label] getLogin http=$($r.StatusCode) isLogin=$($j.data.isLogin) tok2len=$($tok2.Length) tok2IsHex=$($tok2 -match '^[0-9a-fA-F]+$') sameAsFile=$($tok2 -ceq $tok)")
+    } catch { Write-Output ("[$label] getLogin ERR: $($_.Exception.Message)") }
+
+    # ---- 2. ymm feed：用 getLogin 返回的 token 替换 cookie 里的 yiban_user_token ----
+    if ($tok2 -ne '') {
+        try {
+            $ck2 = $ymmCookie -replace 'yiban_user_token=[^;]+', ('yiban_user_token=' + $tok2)
+            $sp = @{ Uri = 'https://ymm.yiban.cn/mm/index/index?offset=0&count=20'; TimeoutSec = 20; UseBasicParsing = $true; WebSession = (New-Session $ck2 'ymm.yiban.cn'); Headers = @{ 'User-Agent' = $UAweb; 'platform' = 'yiban_web'; 'Accept' = 'application/json, text/plain, */*'; 'Referer' = 'https://ymm.yiban.cn/'; 'smdid' = (Get-Thumb $ymmCookie) } }
+            if ($proxy) { $sp['Proxy'] = $proxy }
+            $r = Invoke-WebRequest @sp
+            $j = $r.Content | ConvertFrom-Json
+            Write-Output ("[$label] ymm.feed(tok2) http=$($r.StatusCode) status=$($j.status) code=$($j.code) msg=$($j.message) listCount=$(@($j.data.list).Count)")
+        } catch { Write-Output ("[$label] ymm.feed(tok2) ERR: $($_.Exception.Message)") }
+    }
+
+    # ---- 3. m.checkin：用 tok2，三种 UA 写法 ----
+    $t = if ($tok2 -ne '') { $tok2 } else { $tok }
+    $uri = 'https://m.yiban.cn/api/v4/checkin/question?access_token=' + $t
+    $h = @{ 'clientType' = '1'; 'appVersion' = '5.2.4'; 'platform' = 'android'; 'Accept' = 'application/json' }
+    # 3a: -Headers 里带 User-Agent（与 yiban-app.ps1 当前写法一致）
     try {
-        $r = Invoke-WebRequest @p -Uri 'https://ymm.yiban.cn/mm/index/index?offset=0&count=20' -Headers @{ 'User-Agent' = $UAweb; 'platform' = 'yiban_web'; 'Accept' = 'application/json, text/plain, */*'; 'Referer' = 'https://ymm.yiban.cn/'; 'smdid' = $smdid } -WebSession $symm
+        $sp = @{ Uri = $uri; TimeoutSec = 20; UseBasicParsing = $true; Headers = ($h + @{ 'User-Agent' = $UAapp }) }
+        if ($proxy) { $sp['Proxy'] = $proxy }
+        $r = Invoke-WebRequest @sp
         $j = $r.Content | ConvertFrom-Json
-        Write-Output ("[$label] ymm.feed http=$($r.StatusCode) status=$($j.status) code=$($j.code) msg=$($j.message) listCount=$(@($j.data.list).Count) smdidLen=$($smdid.Length)")
-    } catch { Write-Output ("[$label] ymm.feed ERR: $($_.Exception.Message)") }
+        Write-Output ("[$label] m.checkin(tok2,headers-UA) http=$($r.StatusCode) response=$($j.response) msg=$($j.message)")
+    } catch { Write-Output ("[$label] m.checkin(tok2,headers-UA) ERR: $($_.Exception.Message)") }
+    # 3b: -UserAgent 参数
     try {
-        $r = Invoke-WebRequest @p -Uri ('https://m.yiban.cn/api/v4/checkin/question?access_token=' + $tok) -Headers @{ 'User-Agent' = $UAapp; 'clientType' = '1'; 'appVersion' = '5.2.4'; 'platform' = 'android'; 'Accept' = 'application/json' }
+        $sp = @{ Uri = $uri; TimeoutSec = 20; UseBasicParsing = $true; Headers = $h; UserAgent = $UAapp }
+        if ($proxy) { $sp['Proxy'] = $proxy }
+        $r = Invoke-WebRequest @sp
         $j = $r.Content | ConvertFrom-Json
-        Write-Output ("[$label] m.checkin http=$($r.StatusCode) status=$($j.status) code=$($j.code) msg=$($j.message)")
-    } catch { Write-Output ("[$label] m.checkin ERR: $($_.Exception.Message)") }
+        Write-Output ("[$label] m.checkin(tok2,param-UA) http=$($r.StatusCode) response=$($j.response) msg=$($j.message)")
+    } catch { Write-Output ("[$label] m.checkin(tok2,param-UA) ERR: $($_.Exception.Message)") }
+    # 3c: 用 tolower 风格 UA（去分号）确认不是 token 问题
+    try {
+        $ua3 = $UAapp -replace ';', ' '
+        $sp = @{ Uri = $uri; TimeoutSec = 20; UseBasicParsing = $true; Headers = ($h + @{ 'User-Agent' = $ua3 }) }
+        if ($proxy) { $sp['Proxy'] = $proxy }
+        $r = Invoke-WebRequest @sp
+        $j = $r.Content | ConvertFrom-Json
+        Write-Output ("[$label] m.checkin(tok2,plain-UA) http=$($r.StatusCode) response=$($j.response) msg=$($j.message)")
+    } catch { Write-Output ("[$label] m.checkin(tok2,plain-UA) ERR: $($_.Exception.Message)") }
 }
 
 $goodFile = Join-Path $root 'build/proxy/good.txt'
@@ -57,8 +86,8 @@ if (Test-Path $goodFile) { $good = @(Get-Content $goodFile -Encoding UTF8 | Wher
 Write-Output ("good proxies=" + $good.Count)
 $i = 0
 foreach ($px in $good) {
-    if ($i -ge 3) { break }
+    if ($i -ge 2) { break }
     $i++
-    T-Probe ("proxy$i") ('http://' + $px.Trim())
+    P ("proxy$i") ('http://' + $px.Trim())
 }
-T-Probe 'direct' $null
+P 'direct' $null
