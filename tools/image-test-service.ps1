@@ -418,6 +418,9 @@ function Invoke-YibanCaptchaVerify {
         [IO.File]::WriteAllText($htmlFile, $html, (New-Object System.Text.UTF8Encoding($false)))
 
         $isWin = ($env:OS -eq 'Windows_NT')
+        # 云端（YIBAN_PROXY 已设置）时让无头浏览器也走同一代理，保证数美 fverify 与登录请求同出口
+        $proxyArg = $null
+        if ($env:YIBAN_PROXY) { $proxyArg = '--proxy-server=' + $env:YIBAN_PROXY }
         $htmlPathFwd = ($htmlFile -replace '\\', '/')
         if ($isWin) { $fileUrl = 'file:///' + $htmlPathFwd } else { $fileUrl = 'file://' + $htmlPathFwd }
         if ($isWin) {
@@ -429,6 +432,7 @@ function Invoke-YibanCaptchaVerify {
                 ('--virtual-time-budget=' + $VirtualTimeBudgetMs),
                 '--dump-dom', ('"' + $fileUrl + '"')
             )
+            if ($proxyArg) { $argList += $proxyArg }
             $p = Start-Process -FilePath $browser -ArgumentList $argList -NoNewWindow -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
         } else {
             $sq = { param($s) "'" + ([string]$s -replace "'", "'\''") + "'" }
@@ -440,6 +444,7 @@ function Invoke-YibanCaptchaVerify {
                 ('--virtual-time-budget=' + $VirtualTimeBudgetMs),
                 '--dump-dom', $fileUrl
             )
+            if ($proxyArg) { $rawArgs += $proxyArg }
             $cmd = 'exec ' + (& $sq $browser)
             foreach ($a in $rawArgs) { $cmd += ' ' + (& $sq $a) }
             $cmd += ' > ' + (& $sq $outFile) + ' 2> ' + (& $sq $errFile)
