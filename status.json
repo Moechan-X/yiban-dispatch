@@ -1,10 +1,10 @@
 {
-  "updatedAt": "2026-12-25T16:50:21Z",
+  "updatedAt": "2026-12-25T16:54:29Z",
   "mode": "github-actions-cloud-proxy",
-  "runId": "51816797900",
+  "runId": "51817628562",
   "state": "partial",
   "complete": false,
-  "reason": "login_failed",
+  "reason": "login_717_sms_required",
   "date": "2026-12-26",
   "counts": {
     "signin": 0,
@@ -13,5 +13,5 @@
     "post": 0
   },
   "attempts": 0,
-  "elapsedSec": 235
+  "elapsedSec": 71
 }
