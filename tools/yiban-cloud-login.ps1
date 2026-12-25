@@ -10,7 +10,8 @@
 #       所以每天 06:30 的任务在 token 预检失败后必须自动重新登录。
 #
 # 前置：YIBAN_ACCOUNT / YIBAN_PASSWORD 通过环境变量传入；YIBAN_PROXY 已 export
-#       （登录页、数美图像题、fverify 全部经同一代理出口）。
+#       （登录页等 PowerShell 请求走 YIBAN_PROXY；数美图像题的 Chrome 默认直连，
+#        仅显式设置 YIBAN_CAPTCHA_BROWSER_PROXY 时 Chrome 才走代理）。
 # 退出码：0=登录成功；10=账号或密码错误；11=717 需要短信二次验证；12=验证码/网络/其他失败；13=缺少凭据。
 # 注意：绝不打印密码与 token。
 
