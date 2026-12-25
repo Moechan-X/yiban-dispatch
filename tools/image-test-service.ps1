@@ -418,9 +418,11 @@ function Invoke-YibanCaptchaVerify {
         [IO.File]::WriteAllText($htmlFile, $html, (New-Object System.Text.UTF8Encoding($false)))
 
         $isWin = ($env:OS -eq 'Windows_NT')
-        # 云端（YIBAN_PROXY 已设置）时让无头浏览器也走同一代理，保证数美 fverify 与登录请求同出口
+        # 无头浏览器只访问数美（SDK / fverify），不访问易班。实测 Chrome 经公共代理会一直挂起
+        # （45 秒无 DOM），而浏览器直连 + PowerShell 走代理已验证 fverify 通过；因此默认直连。
+        # 只有显式设置 YIBAN_CAPTCHA_BROWSER_PROXY 时才让 Chrome 也走代理。
         $proxyArg = $null
-        if ($env:YIBAN_PROXY) { $proxyArg = '--proxy-server=' + $env:YIBAN_PROXY }
+        if ($env:YIBAN_CAPTCHA_BROWSER_PROXY) { $proxyArg = '--proxy-server=' + $env:YIBAN_CAPTCHA_BROWSER_PROXY }
         $htmlPathFwd = ($htmlFile -replace '\\', '/')
         if ($isWin) { $fileUrl = 'file:///' + $htmlPathFwd } else { $fileUrl = 'file://' + $htmlPathFwd }
         if ($isWin) {
