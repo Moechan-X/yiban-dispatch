@@ -128,7 +128,8 @@ while [ -z "$STOP_REASON" ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ] && [ "$(date +
   echo "token 预检: response=$tcode msg=$tmsg"
 
   # 代理能到 ymm 但到不了 m.yiban.cn / 返回非 JSON：只是这个代理不可用，换下一个
-  if [ -z "$tcode" ] || [ "$tcode" = "parse_error" ] || [ "$tcode" = "no_response" ] || [ "$tcode" = "missing" ]; then
+  # 注意：token 文件缺失（tcode=missing）不是代理问题，应继续进入下面的自动重登流程。
+  if [ -z "$tcode" ] || [ "$tcode" = "parse_error" ] || [ "$tcode" = "no_response" ]; then
     echo "token 预检未取得 m.yiban.cn 的 JSON 响应 → 换下一个代理"
     continue
   fi
