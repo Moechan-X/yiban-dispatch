@@ -420,9 +420,15 @@ function Invoke-YibanCaptchaVerify {
         $isWin = ($env:OS -eq 'Windows_NT')
         # 无头浏览器只访问数美（SDK / fverify），不访问易班。实测 Chrome 经公共代理会一直挂起
         # （45 秒无 DOM），而浏览器直连 + PowerShell 走代理已验证 fverify 通过；因此默认直连。
-        # 只有显式设置 YIBAN_CAPTCHA_BROWSER_PROXY 时才让 Chrome 也走代理。
-        $proxyArg = $null
-        if ($env:YIBAN_CAPTCHA_BROWSER_PROXY) { $proxyArg = '--proxy-server=' + $env:YIBAN_CAPTCHA_BROWSER_PROXY }
+        # 注意：cloud-run 会 export HTTP_PROXY/HTTPS_PROXY（含小写），Linux 版 Chrome 会继承这些
+        # 环境变量自动走代理 → 同样 45 秒超时。所以默认必须加 --no-proxy-server 强制直连，
+        # 只有显式设置 YIBAN_CAPTCHA_BROWSER_PROXY 时才让 Chrome 走指定代理。
+        $proxyArg = '--no-proxy-server'
+        $stripProxyEnv = $true
+        if ($env:YIBAN_CAPTCHA_BROWSER_PROXY) {
+            $proxyArg = '--proxy-server=' + $env:YIBAN_CAPTCHA_BROWSER_PROXY
+            $stripProxyEnv = $false
+        }
         $htmlPathFwd = ($htmlFile -replace '\\', '/')
         if ($isWin) { $fileUrl = 'file:///' + $htmlPathFwd } else { $fileUrl = 'file://' + $htmlPathFwd }
         if ($isWin) {
@@ -447,7 +453,11 @@ function Invoke-YibanCaptchaVerify {
                 '--dump-dom', $fileUrl
             )
             if ($proxyArg) { $rawArgs += $proxyArg }
-            $cmd = 'exec ' + (& $sq $browser)
+            if ($stripProxyEnv) {
+                $cmd = 'exec env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy ' + (& $sq $browser)
+            } else {
+                $cmd = 'exec ' + (& $sq $browser)
+            }
             foreach ($a in $rawArgs) { $cmd += ' ' + (& $sq $a) }
             $cmd += ' > ' + (& $sq $outFile) + ' 2> ' + (& $sq $errFile)
             $psiL = New-Object System.Diagnostics.ProcessStartInfo
