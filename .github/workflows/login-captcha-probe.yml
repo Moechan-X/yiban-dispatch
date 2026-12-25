@@ -16,6 +16,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: 语法检查（bash / PowerShell 7）
+        shell: bash
+        run: |
+          bash -n tools/yiban-cloud-run.sh tools/yiban-proxy-scan.sh
+          pwsh -NoProfile -Command '$files=@("tools/yiban-cloud-login.ps1","tools/yiban-session.ps1","tools/login-captcha-probe.ps1"); foreach($f in $files){$e=$null; $t=$null; [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $f),[ref]$t,[ref]$e); if($e -and $e.Count){$e|ForEach-Object{Write-Output ($f+": "+$_.Message)}; exit 1}; Write-Output ($f+": PARSE_OK")}'
+
       - name: 扫描代理
         shell: bash
         run: |
