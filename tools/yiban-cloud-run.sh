@@ -28,7 +28,7 @@ DEADLINE=$(( START_EPOCH + 330 * 60 ))
 TOKEN_FILE="$ROOT/build/token_web.txt"
 APP_UA='Mozilla/5.0 (Linux; Android 14; 22081281AC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.6723.86 Mobile Safari/537.36 yiban_android/5.2.4;webank/h5face;webank/2.0'
 LOGIN_TRIES=0
-MAX_LOGIN_TRIES="${YIBAN_MAX_LOGIN_TRIES:-2}"
+MAX_LOGIN_TRIES="${YIBAN_MAX_LOGIN_TRIES:-3}"
 STOP_REASON=""
 
 state_line() {
