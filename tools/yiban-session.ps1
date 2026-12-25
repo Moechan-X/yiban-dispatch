@@ -123,6 +123,32 @@ function Get-ShumeiLoginCaptcha {
     return @{ ok = $false; error = '未能获取到可处理的图像测试题类型' }
 }
 
+function ConvertTo-YibanRsaPassword {
+    param([string]$PublicKey, [string]$Password)
+    # 解析登录页 data-keys 的 RSA 公钥（SubjectPublicKeyInfo），按 PKCS#1 v1.5 加密密码并返回 base64。
+    # 用 RSA.Create() 而不是 RSACryptoServiceProvider：后者在 Linux / .NET Core（GitHub runner）不可用，
+    # RSA.Create() 在 Windows PowerShell 5.1 与 PowerShell 7 均可用。
+    $b64 = ($PublicKey -replace '-----[^-]+-----', '' -replace '\s', '')
+    $der = [Convert]::FromBase64String($b64)
+    $mo = -1
+    for ($i = 0; $i -lt $der.Length - 4; $i++) {
+        if ($der[$i] -eq 2 -and $der[$i + 1] -eq 0x81 -and $der[$i + 2] -eq 0x81 -and $der[$i + 3] -eq 0) { $mo = $i + 4; break }
+    }
+    if ($mo -lt 0 -or ($mo + 128) -gt $der.Length) { throw '无法解析登录页 RSA 公钥' }
+    $mod = New-Object byte[] 128
+    [Array]::Copy($der, $mo, $mod, 0, 128)
+    $pars = New-Object System.Security.Cryptography.RSAParameters
+    $pars.Modulus = $mod
+    $pars.Exponent = [byte[]](1, 0, 1)
+    $rsa = [System.Security.Cryptography.RSA]::Create()
+    try {
+        $rsa.ImportParameters($pars)
+        return [Convert]::ToBase64String($rsa.Encrypt([Text.Encoding]::UTF8.GetBytes($Password), $false))
+    } finally {
+        $rsa.Dispose()
+    }
+}
+
 function Invoke-AccountLogin {
     param([string]$account, [string]$password, $session)
     # 1) 打开登录页取公钥与 keysTime（只取一次；求解后不能再刷新登录页，否则页面令牌失效返回 712）
@@ -135,25 +161,10 @@ function Invoke-AccountLogin {
     $pubKey = $keyMatch.Groups[1].Value
     $keysTime = $timeMatch.Groups[1].Value
 
-    $b64 = ($pubKey -replace '-----[^-]+-----', '' -replace '\s', '')
-    $der = [Convert]::FromBase64String($b64)
-    $mo = -1
-    for ($i = 0; $i -lt $der.Length - 4; $i++) {
-        if ($der[$i] -eq 2 -and $der[$i + 1] -eq 0x81 -and $der[$i + 2] -eq 0x81 -and $der[$i + 3] -eq 0) { $mo = $i + 4; break }
-    }
-    $mod = New-Object byte[] 128
-    [Array]::Copy($der, $mo, $mod, 0, 128)
-    # 用 RSA.Create() 而不是 RSACryptoServiceProvider：后者在 Linux / .NET Core（GitHub runner）不可用，
-    # RSA.Create() 在 Windows PowerShell 5.1 与 PowerShell 7 均可用。
-    $pars = New-Object System.Security.Cryptography.RSAParameters
-    $pars.Modulus = $mod
-    $pars.Exponent = [byte[]](1, 0, 1)
-    $rsa = [System.Security.Cryptography.RSA]::Create()
     try {
-        $rsa.ImportParameters($pars)
-        $encPwd = [Convert]::ToBase64String($rsa.Encrypt([Text.Encoding]::UTF8.GetBytes($password), $false))
-    } finally {
-        $rsa.Dispose()
+        $encPwd = ConvertTo-YibanRsaPassword -PublicKey $pubKey -Password $password
+    } catch {
+        return @{ ok = $false; code = 'rsa'; message = ('密码加密失败: ' + $_.Exception.Message) }
     }
 
     # 2) 查询图像测试题类型（type=0 数美）并求解得到 rid / yt
