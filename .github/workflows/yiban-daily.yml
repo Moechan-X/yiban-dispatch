@@ -24,25 +24,34 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: 写入登录会话（Secrets）
+      - name: 写入登录会话（Secrets，可选）
         shell: bash
         env:
           COOKIE_WEB: ${{ secrets.YIBAN_COOKIE_WEB }}
           COOKIE_YMM: ${{ secrets.YIBAN_COOKIE_YMM }}
           TOKEN_WEB: ${{ secrets.YIBAN_TOKEN_WEB }}
+          ACCOUNT: ${{ secrets.YIBAN_ACCOUNT }}
+          PASSWORD: ${{ secrets.YIBAN_PASSWORD }}
         run: |
           set -euo pipefail
           mkdir -p build
-          if [ -z "$COOKIE_WEB" ] || [ -z "$COOKIE_YMM" ]; then
-            echo "::error::缺少 Secrets：YIBAN_COOKIE_WEB / YIBAN_COOKIE_YMM"
+          if [ -n "$COOKIE_WEB" ]; then printf '%s' "$COOKIE_WEB" > build/cookie_web.txt; fi
+          if [ -n "$COOKIE_YMM" ]; then printf '%s' "$COOKIE_YMM" > build/cookie_ymm.txt; fi
+          if [ -n "$TOKEN_WEB" ]; then printf '%s' "$TOKEN_WEB" > build/token_web.txt; fi
+          ls -l build/*.txt 2>/dev/null || true
+          if [ -z "$COOKIE_WEB" ] && { [ -z "$ACCOUNT" ] || [ -z "$PASSWORD" ]; }; then
+            echo "::error::未配置登录方式：请设置 YIBAN_ACCOUNT + YIBAN_PASSWORD（推荐，可自动重登）或 YIBAN_COOKIE_WEB / YIBAN_COOKIE_YMM"
             exit 1
           fi
-          printf '%s' "$COOKIE_WEB" > build/cookie_web.txt
-          printf '%s' "$COOKIE_YMM" > build/cookie_ymm.txt
-          if [ -n "$TOKEN_WEB" ]; then printf '%s' "$TOKEN_WEB" > build/token_web.txt; fi
+          if [ -z "$ACCOUNT" ] || [ -z "$PASSWORD" ]; then
+            echo "::warning::未配置 YIBAN_ACCOUNT / YIBAN_PASSWORD：token 过期（约 24h）后无法自动重登"
+          fi
 
       - name: 扫描中国大陆出口代理 + 执行每日任务
         shell: bash
+        env:
+          YIBAN_ACCOUNT: ${{ secrets.YIBAN_ACCOUNT }}
+          YIBAN_PASSWORD: ${{ secrets.YIBAN_PASSWORD }}
         run: |
           set -u
           bash tools/yiban-cloud-run.sh
