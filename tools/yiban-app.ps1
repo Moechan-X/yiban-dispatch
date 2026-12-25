@@ -21,6 +21,12 @@
 $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
+# 云端执行（GitHub Actions）：走 YIBAN_PROXY 指定的 HTTP 代理（本机正常运行时不会设置该环境变量）
+if ($env:YIBAN_PROXY) {
+    $PSDefaultParameterValues['Invoke-WebRequest:Proxy'] = $env:YIBAN_PROXY
+    $PSDefaultParameterValues['Invoke-RestMethod:Proxy'] = $env:YIBAN_PROXY
+}
+
 $UA = 'Mozilla/5.0 (Linux; Android 14; 22081281AC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.6723.86 Mobile Safari/537.36 yiban_android/5.2.4;webank/h5face;webank/2.0'
 $BASE = 'https://m.yiban.cn'
 
