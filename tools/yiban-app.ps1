@@ -26,6 +26,11 @@ if ($env:YIBAN_PROXY) {
     $PSDefaultParameterValues['Invoke-WebRequest:Proxy'] = $env:YIBAN_PROXY
     $PSDefaultParameterValues['Invoke-RestMethod:Proxy'] = $env:YIBAN_PROXY
 }
+# PS7 会校验 User-Agent 头格式，Android UA 中的分号会被判非法（见 yiban-state.ps1 同名注释）
+if ($PSVersionTable.PSVersion.Major -ge 6) {
+    $PSDefaultParameterValues['Invoke-WebRequest:SkipHeaderValidation'] = $true
+    $PSDefaultParameterValues['Invoke-RestMethod:SkipHeaderValidation'] = $true
+}
 
 $UA = 'Mozilla/5.0 (Linux; Android 14; 22081281AC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.6723.86 Mobile Safari/537.36 yiban_android/5.2.4;webank/h5face;webank/2.0'
 $BASE = 'https://m.yiban.cn'
