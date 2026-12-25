@@ -25,6 +25,12 @@ SCAN_MAX="${YIBAN_SCAN_MAX:-6}"
 START_EPOCH=$(date +%s)
 DEADLINE=$(( START_EPOCH + 330 * 60 ))
 
+TOKEN_FILE="$ROOT/build/token_web.txt"
+APP_UA='Mozilla/5.0 (Linux; Android 14; 22081281AC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.6723.86 Mobile Safari/537.36 yiban_android/5.2.4;webank/h5face;webank/2.0'
+LOGIN_TRIES=0
+MAX_LOGIN_TRIES="${YIBAN_MAX_LOGIN_TRIES:-2}"
+STOP_REASON=""
+
 state_line() {
   python3 - "$STATE" <<'PY'
 import json, sys, datetime
@@ -68,9 +74,34 @@ precheck_proxy() {
   [ "$code" = "200" ]
 }
 
+token_check() {
+  # 通过代理调 m.yiban.cn 鉴权接口，判断 build/token_web.txt 里的 yiban_user_token 是否有效。
+  # 输出 "response|message"；有效时 response=100；失效时常见 106。
+  local p="$1" tok body
+  tok="$(tr -d '\r\n' < "$TOKEN_FILE" 2>/dev/null || true)"
+  if [ -z "$tok" ]; then echo "missing|token file missing"; return; fi
+  body="$(curl -sS -m 15 --proxy "http://$p" -A "$APP_UA" \
+      -H 'clientType: 1' -H 'appVersion: 5.2.4' -H 'platform: android' -H 'Accept: application/json' \
+      "https://m.yiban.cn/api/v4/checkin/question?access_token=$tok" 2>/dev/null || true)"
+  printf '%s' "$body" | python3 -c '
+import json, sys
+try:
+    j = json.load(sys.stdin)
+    print(str(j.get("response", "no_response")) + "|" + str(j.get("message", "")).replace("\n", " ")[:100])
+except Exception:
+    print("parse_error|")
+'
+}
+
+# 没有 token 又没有账号密码：直接结束，避免无意义扫描代理
+if [ ! -s "$TOKEN_FILE" ] && { [ -z "${YIBAN_ACCOUNT:-}" ] || [ -z "${YIBAN_PASSWORD:-}" ]; }; then
+  echo "!!! 缺少 token 且未配置 YIBAN_ACCOUNT/YIBAN_PASSWORD → 无法自动登录"
+  STOP_REASON="missing_token_and_credentials"
+fi
+
 attempt=0
 scans=0
-while [ "$attempt" -lt "$MAX_ATTEMPTS" ] && [ "$(date +%s)" -lt "$DEADLINE" ]; do
+while [ -z "$STOP_REASON" ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ] && [ "$(date +%s)" -lt "$DEADLINE" ]; do
   if is_complete; then echo "=== 全部配额已完成 ==="; break; fi
 
   if [ ! -s "$POOL" ]; then
@@ -88,10 +119,63 @@ while [ "$attempt" -lt "$MAX_ATTEMPTS" ] && [ "$(date +%s)" -lt "$DEADLINE" ]; d
     continue
   fi
 
-  attempt=$((attempt + 1))
-  echo "=== 第 $attempt 次尝试 代理 $proxy $(date '+%F %T') 状态: $(state_line) ==="
   export YIBAN_PROXY="http://$proxy"
   export HTTPS_PROXY="http://$proxy" HTTP_PROXY="http://$proxy" https_proxy="http://$proxy" http_proxy="http://$proxy"
+
+  # 0) token 预检：m.yiban.cn 鉴权接口返回 response=100 才算有效（yiban_user_token 约 24h 过期）
+  tcheck="$(token_check "$proxy")"
+  tcode="${tcheck%%|*}"; tmsg="${tcheck#*|}"
+  echo "token 预检: response=$tcode msg=$tmsg"
+
+  # 代理能到 ymm 但到不了 m.yiban.cn / 返回非 JSON：只是这个代理不可用，换下一个
+  if [ -z "$tcode" ] || [ "$tcode" = "parse_error" ] || [ "$tcode" = "no_response" ] || [ "$tcode" = "missing" ]; then
+    echo "token 预检未取得 m.yiban.cn 的 JSON 响应 → 换下一个代理"
+    continue
+  fi
+
+  if [ "$tcode" != "100" ]; then
+    if [ -z "${YIBAN_ACCOUNT:-}" ] || [ -z "${YIBAN_PASSWORD:-}" ]; then
+      echo "!!! token 无效且未配置 YIBAN_ACCOUNT/YIBAN_PASSWORD → 无法自动重登"
+      STOP_REASON="token_expired_no_credentials"
+      break
+    fi
+    if [ "$LOGIN_TRIES" -ge "$MAX_LOGIN_TRIES" ]; then
+      echo "!!! 自动重登已尝试 $LOGIN_TRIES 次仍失败 → 停止"
+      STOP_REASON="${STOP_REASON:-login_failed}"
+      break
+    fi
+    LOGIN_TRIES=$((LOGIN_TRIES + 1))
+    login_log="$LOG/login-$(date +%Y%m%d-%H%M%S)-l$LOGIN_TRIES.log"
+    echo "=== 自动重登 第 $LOGIN_TRIES 次 代理 $proxy $(date '+%F %T') ==="
+    pwsh -NoProfile -File "$ROOT/tools/yiban-cloud-login.ps1" > "$login_log" 2>&1
+    lrc=$?
+    grep -E '^LOGIN_|ERR' "$login_log" | tail -n 12 || true
+    if [ "$lrc" = "0" ]; then
+      tcheck="$(token_check "$proxy")"
+      tcode="${tcheck%%|*}"; tmsg="${tcheck#*|}"
+      echo "登录后 token 预检: response=$tcode msg=$tmsg"
+      if [ "$tcode" != "100" ]; then
+        echo "!!! 登录成功但 token 预检仍失败 → 换代理重试"
+        continue
+      fi
+      STOP_REASON=""
+    elif [ "$lrc" = "10" ]; then
+      STOP_REASON="login_bad_credentials"
+      break
+    elif [ "$lrc" = "11" ]; then
+      STOP_REASON="login_717_sms_required"
+      break
+    elif [ "$lrc" = "13" ]; then
+      STOP_REASON="login_missing_credentials"
+      break
+    else
+      echo "登录失败 rc=$lrc → 换代理重试"
+      continue
+    fi
+  fi
+
+  attempt=$((attempt + 1))
+  echo "=== 第 $attempt 次尝试 代理 $proxy $(date '+%F %T') 状态: $(state_line) ==="
 
   logf="$LOG/run-$(date +%Y%m%d-%H%M%S)-a$attempt.log"
   setsid pwsh -NoProfile -File "$ROOT/tools/yiban-daily.ps1" \
@@ -125,9 +209,16 @@ done
 echo "=== 收尾 $(date '+%F %T') 状态: $(state_line) ==="
 result="partial"
 is_complete && result="succeeded"
-python3 - "$STATE" "$ROOT/status.json" "$result" "$attempt" "$(( $(date +%s) - START_EPOCH ))" <<'PY'
+if [ "$result" = "succeeded" ]; then
+  reason="complete"
+elif [ -n "$STOP_REASON" ]; then
+  reason="$STOP_REASON"
+else
+  reason="attempts_exhausted"
+fi
+python3 - "$STATE" "$ROOT/status.json" "$result" "$attempt" "$(( $(date +%s) - START_EPOCH ))" "$reason" <<'PY'
 import json, os, sys, datetime
-state_path, out, result, attempt, elapsed = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
+state_path, out, result, attempt, elapsed, reason = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
 try:
     with open(state_path, 'r', encoding='utf-8') as f:
         st = json.load(f)
@@ -140,6 +231,7 @@ data = {
     'runId': os.environ.get('GITHUB_RUN_ID', ''),
     'state': result,
     'complete': result == 'succeeded',
+    'reason': reason,
     'date': st.get('date', ''),
     'counts': counts,
     'attempts': attempt,
