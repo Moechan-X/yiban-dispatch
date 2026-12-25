@@ -73,33 +73,27 @@ $a = Invoke-YibanCaptchaAutoSolve -Mode 'spatial_select' -MaxAttempts 3 -Timeout
 $sw.Stop()
 Write-Output ("C direct autosolve ok=$($a.ok) ms=$($sw.ElapsedMilliseconds) err=$($a.error)")
 
-# ---------- D. register 走代理 + 无头浏览器直连 verify ----------
+# ---------- D. 模拟登录前半段：代理取登录页 + RSA 加密 + 代理取题 + 浏览器直连 fverify ----------
 if ($good.Count -gt 0) {
     try {
         $proxy = 'http://' + $good[0].Trim()
         $env:YIBAN_PROXY = $proxy
         $PSDefaultParameterValues['Invoke-WebRequest:Proxy'] = $proxy
         $PSDefaultParameterValues['Invoke-RestMethod:Proxy'] = $proxy
-        $ch = New-YibanCaptchaChallenge -Mode 'spatial_select' -TimeoutSec 20
-        Write-Output ("D1 register-proxy ok=$($ch.ok) rid=$($ch.rid) bgLen=$([string]$ch.bg).Length")
-        $env:YIBAN_PROXY = ''
-        $PSDefaultParameterValues.Remove('Invoke-WebRequest:Proxy')
-        $PSDefaultParameterValues.Remove('Invoke-RestMethod:Proxy')
-        $v = Invoke-YibanCaptchaVerify -Challenge $ch -MaxAttempts 3 -TimeoutSec 45
-        Write-Output ("D1 verify-chrome-direct ok=$($v.ok) err=$($v.error) elapsedMs=$($v.elapsedMs)")
-        if ($v.log -and $v.log.Count -gt 0) {
-            Write-Output ("D1 log tail: " + ((@($v.log) | Select-Object -Last 5) -join ' | '))
-        }
-        $env:YIBAN_PROXY = $proxy
-        $PSDefaultParameterValues['Invoke-WebRequest:Proxy'] = $proxy
-        $PSDefaultParameterValues['Invoke-RestMethod:Proxy'] = $proxy
-        $ch2 = New-YibanCaptchaChallenge -Mode 'spatial_select' -TimeoutSec 20
-        Write-Output ("D2 register-proxy ok=$($ch2.ok) rid=$($ch2.rid) bgLen=$([string]$ch2.bg).Length")
-        $v2 = Invoke-YibanCaptchaVerify -Challenge $ch2 -MaxAttempts 3 -TimeoutSec 45
-        Write-Output ("D2 verify-chrome-PROXY ok=$($v2.ok) err=$($v2.error) elapsedMs=$($v2.elapsedMs)")
-        if ($v2.log -and $v2.log.Count -gt 0) {
-            Write-Output ("D2 log tail: " + ((@($v2.log) | Select-Object -Last 5) -join ' | '))
-        }
+        $sess = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $page = Invoke-WebRequest -Uri 'https://www.yiban.cn/login' -UserAgent $script:YbUA -WebSession $sess -UseBasicParsing -TimeoutSec 20
+        $km = [regex]::Match($page.Content, "data-keys='([^']+)'")
+        if (-not $km.Success) { $km = [regex]::Match($page.Content, 'data-keys="([^"]+)"') }
+        $tm = [regex]::Match($page.Content, 'data-keys-time=.([0-9\.]+)')
+        Write-Output ("D1 login page http=$($page.StatusCode) len=$($page.Content.Length) hasKeys=$($km.Success) hasTime=$($tm.Success)")
+        if (-not $km.Success -or -not $tm.Success) { throw 'login page missing data-keys/data-keys-time' }
+        $enc = ConvertTo-YibanRsaPassword -PublicKey $km.Groups[1].Value -Password 'probe-only-password'
+        Write-Output ("D2 rsa encrypt ok len=$($enc.Length)")
+        $cap = Get-ShumeiLoginCaptcha -session $sess
+        $sw.Stop()
+        $ytLen = ([string]$cap.yt).Length
+        Write-Output ("D3 Get-ShumeiLoginCaptcha ok=$($cap.ok) rid=$([string]$cap.rid) ytLen=$ytLen ms=$($sw.ElapsedMilliseconds) err=$([string]$cap.error)")
     } catch {
         Write-Output ("D ERR: " + $_.Exception.Message)
     }
