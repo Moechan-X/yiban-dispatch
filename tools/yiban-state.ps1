@@ -11,6 +11,13 @@ if ($env:YIBAN_PROXY) {
     $PSDefaultParameterValues['Invoke-WebRequest:Proxy'] = $env:YIBAN_PROXY
     $PSDefaultParameterValues['Invoke-RestMethod:Proxy'] = $env:YIBAN_PROXY
 }
+# PowerShell 7（GitHub Actions Linux runner）会严格校验请求头：易班 App 的 Android UA 含分号
+# （yiban_android/5.2.4;webank/h5face;webank/2.0）会报 "The format of value ... is invalid"。
+# PS7 下跳过请求头校验；PS5.1 无此参数，保持原行为。
+if ($PSVersionTable.PSVersion.Major -ge 6) {
+    $PSDefaultParameterValues['Invoke-WebRequest:SkipHeaderValidation'] = $true
+    $PSDefaultParameterValues['Invoke-RestMethod:SkipHeaderValidation'] = $true
+}
 
 function Get-YibanToday {
     return (Get-Date).ToString('yyyy-MM-dd')
