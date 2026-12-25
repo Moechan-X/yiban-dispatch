@@ -143,7 +143,7 @@ function ConvertTo-YibanRsaPassword {
     $rsa = [System.Security.Cryptography.RSA]::Create()
     try {
         $rsa.ImportParameters($pars)
-        return [Convert]::ToBase64String($rsa.Encrypt([Text.Encoding]::UTF8.GetBytes($Password), $false))
+        return [Convert]::ToBase64String($rsa.Encrypt([Text.Encoding]::UTF8.GetBytes($Password), [System.Security.Cryptography.RSAEncryptionPadding]::Pkcs1))
     } finally {
         $rsa.Dispose()
     }
