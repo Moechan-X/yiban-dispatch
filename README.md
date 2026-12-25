@@ -10,7 +10,9 @@ GitHub Actions cloud runner for the Yiban daily tasks (no local watcher / home-b
 
 - Required for automatic re-login: `YIBAN_ACCOUNT`, `YIBAN_PASSWORD`.
 - Optional: `YIBAN_COOKIE_WEB`, `YIBAN_COOKIE_YMM`, `YIBAN_TOKEN_WEB` (initial/bootstrap cookies; can become expired).
-- If login returns `717` (SMS second-factor), the run stops with `status.json.reason = login_717_sms_required`; the SMS cannot be automated in the runner.
+- `tools/yiban-cloud-login.ps1` exit codes: `0` ok, `10` bad credentials (`0000`/`0001`, stop at once), `11` `717` SMS verification (stop at once), `12` captcha/network/other (retry with another proxy, 3 attempts total by default), `13` missing credentials.
+- Headless Chrome solves the Shumei captcha directly (no proxy); set optional env `YIBAN_CAPTCHA_BROWSER_PROXY` only if Chrome should use a proxy too.
+- If login returns `717` (SMS second-factor), the run stops with `status.json.reason = login_717_sms_required`; the runner does not receive the SMS and a manual re-dispatch is needed.
 
 ## Result
 
