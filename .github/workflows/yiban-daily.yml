@@ -1,0 +1,64 @@
+name: yiban-daily
+
+on:
+  schedule:
+    # UTC 22:30 = 北京时间 06:30
+    - cron: '30 22 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: yiban-daily
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      # 让 Get-Date / date 按北京时间计算「今天」，与本地运行的日期口径一致
+      TZ: Asia/Shanghai
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 写入登录会话（Secrets）
+        shell: bash
+        env:
+          COOKIE_WEB: ${{ secrets.YIBAN_COOKIE_WEB }}
+          COOKIE_YMM: ${{ secrets.YIBAN_COOKIE_YMM }}
+          TOKEN_WEB: ${{ secrets.YIBAN_TOKEN_WEB }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          if [ -z "$COOKIE_WEB" ] || [ -z "$COOKIE_YMM" ]; then
+            echo "::error::缺少 Secrets：YIBAN_COOKIE_WEB / YIBAN_COOKIE_YMM"
+            exit 1
+          fi
+          printf '%s' "$COOKIE_WEB" > build/cookie_web.txt
+          printf '%s' "$COOKIE_YMM" > build/cookie_ymm.txt
+          if [ -n "$TOKEN_WEB" ]; then printf '%s' "$TOKEN_WEB" > build/token_web.txt; fi
+
+      - name: 扫描中国大陆出口代理 + 执行每日任务
+        shell: bash
+        run: |
+          set -u
+          bash tools/yiban-cloud-run.sh
+
+      - name: 提交状态（state + status.json）
+        if: always()
+        shell: bash
+        run: |
+          set -u
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f build/yiban_run_state.json 2>/dev/null || true
+          git add -f status.json 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "状态无变化"
+            exit 0
+          fi
+          git commit -m "chore: 更新运行状态 $(date -u +%FT%TZ)"
+          git push
