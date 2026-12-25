@@ -224,6 +224,9 @@ try:
         st = json.load(f)
 except Exception:
     st = {}
+today = datetime.date.today().isoformat()
+if st.get('date') != today:
+    st = {'date': today}
 counts = {k: int(st.get(k) or 0) for k in ('signin', 'like', 'comment', 'post')}
 data = {
     'updatedAt': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
