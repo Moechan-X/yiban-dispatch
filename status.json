@@ -1,0 +1,35 @@
+{
+    "requestedAt":  "2026-12-25T14:32:30Z",
+    "runId":  "51800216312",
+    "attempt":  "1",
+    "event":  "workflow_dispatch",
+    "state":  "succeeded",
+    "exitCode":  0,
+    "failed":  false,
+    "startedAt":  "2026-12-25T14:32:41Z",
+    "finishedAt":  "2026-12-25T14:32:44Z",
+    "elapsedSec":  3,
+    "stages":  [
+                   {
+                       "title":  "每日签到",
+                       "code":  0
+                   },
+                   {
+                       "title":  "点赞",
+                       "code":  0
+                   },
+                   {
+                       "title":  "评论",
+                       "code":  0
+                   },
+                   {
+                       "title":  "发帖",
+                       "code":  0
+                   },
+                   {
+                       "title":  "当前网薪",
+                       "code":  0
+                   }
+               ],
+    "dryRun":  false
+}
