@@ -12,13 +12,21 @@ GitHub Actions cloud runner for the Yiban daily tasks (no local watcher / home-b
 - Optional: `YIBAN_COOKIE_WEB`, `YIBAN_COOKIE_YMM`, `YIBAN_TOKEN_WEB` (initial/bootstrap cookies; can become expired).
 - `tools/yiban-cloud-login.ps1` exit codes: `0` ok, `10` bad credentials (`0000`/`0001`, stop at once), `11` `717` SMS verification (stop at once), `12` captcha/network/other (retry with another proxy, 3 attempts total by default), `13` missing credentials.
 - Headless Chrome solves the Shumei captcha directly (no proxy); set optional env `YIBAN_CAPTCHA_BROWSER_PROXY` only if Chrome should use a proxy too.
-- If login returns `717` (SMS second-factor), the run stops with `status.json.reason = login_717_sms_required`.
-- To pass `717`: dispatch workflow `yiban-sms-login` with `mode=send` (calls `sendVcodeAjax`, sends SMS to the masked phone), store the received code in repo secret `YIBAN_SMS_CODE`, then dispatch the same workflow with `mode=verify` (calls `checkVcodeAjax` + `doLoginAjax` with `is_trust=1`, then runs the daily task). Delete the `YIBAN_SMS_CODE` secret afterwards. If the first `verify` returns `SMS_BAD_CREDENTIALS code=0001`, wait ~2 minutes and re-run `verify` with the same code (the code stays valid; no need to resend).
+- If login returns `717` (SMS second-factor), the run stops with `status.json.reason = login_717_sms_required` (masked phone in `status.json.detail`). The workflow then sends a QQ notification and automatically dispatches `yiban-qr-login` (via `GITHUB_TOKEN`, needs `actions: write`).
+- To pass `717` by SMS: dispatch workflow `yiban-sms-login` with `mode=send` (calls `sendVcodeAjax`, sends SMS to the masked phone), store the received code in repo secret `YIBAN_SMS_CODE`, then dispatch the same workflow with `mode=verify` (calls `checkVcodeAjax` + `doLoginAjax` with `is_trust=1`, then runs the daily task). Delete the `YIBAN_SMS_CODE` secret afterwards. If the first `verify` returns `SMS_BAD_CREDENTIALS code=0001`, wait ~2 minutes and re-run `verify` with the same code (the code stays valid; no need to resend).
+- To pass `717` by QR: dispatch workflow `yiban-qr-login` (optionally with `wait_sec`, default `600`). It generates a Yiban web login QR, sends the QR image to QQ via the bot, polls `user/loginscan/check` every 2 s and resends a fresh QR whenever the old one expires (measured QR validity ~60 s), for up to `wait_sec` seconds. Once `confirmed`, cookies/token are saved and the daily task runs in the same job. On timeout it ends with `build/qr_result.json` `status=timeout` and a QQ message.
 - Measured 2026-12-26: `is_trust=1` does NOT carry over to a fresh runner session — 10h after a successful SMS verification, a probe login from a new runner/session (no cookies) got `717` again. So expect one SMS round-trip after each token expiry (every ~24h) with the current password-login flow.
+
+## QQ notifications (QQ 官方机器人)
+
+- Secrets: `QQ_BOT_APPID`, `QQ_BOT_SECRET`, `QQ_USER_OPENID` (C2C `user_openid`; or `QQ_GROUP_OPENID` for a group, optional `QQ_TARGET_TYPE=user|group`). `QQ_API_BASE` optional; default is the sandbox API `https://sandbox.api.sgroup.qq.com` (no IP whitelist; the sandbox user/group must be listed in the QQ open-platform sandbox config). `https://api.sgroup.qq.com` requires the runner IP to be whitelisted (runners change IP every run).
+- `tools/qq-bot-lib.ps1`: token via `POST https://bots.qq.com/app/getAppAccessToken` (expires_in 7200) → `POST /v2/users/{openid}/messages` (or `/v2/groups/{group_openid}/messages`) with `Authorization: QQBot <token>`, `msg_type:0` text; images upload via `POST /v2/users/{openid}/files` (base64 `file_data`, `file_type:1`) then `msg_type:7` with `media.file_info`. Message dedup uses `msg_seq`.
+- `tools/qq-notify.ps1 -Kind daily|sms|qr`: reads `status.json` / `build/sms_result.json` / `build/qr_result.json` and sends the composed message (succeeded counts / 717 masked phone / bad credentials / attempts exhausted / sms sent / sms verify failed / qr timeout ...). Never prints tokens or secrets; notification failure does not fail the job.
+- `yiban-daily.yml` and `yiban-sms-login.yml` run the notify step with `if: always()` at the end; `yiban-qr-login.yml` does the same with `-Kind qr`.
 
 ## Result
 
-`status.json` records `state` (`succeeded` / `partial`), `complete`, `reason`, `date`, `counts` (`signin`/`like`/`comment`/`post`), `attempts`, and `elapsedSec`.
-`build/yiban_run_state.json` stores the per-day dedup counters.
+`status.json` records `state` (`succeeded` / `partial`), `complete`, `reason`, `detail`, `date`, `counts` (`signin`/`like`/`comment`/`post`), `attempts`, and `elapsedSec`.
+`build/yiban_run_state.json` stores the per-day dedup counters. `build/sms_result.json` / `build/qr_result.json` hold the per-run SMS / QR login step results (used by the QQ notify step only).
 
 This repository contains no credentials, cookies, or tokens in source form; secrets are injected only into the runner workspace at execution time.
