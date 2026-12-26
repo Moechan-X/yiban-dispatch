@@ -59,6 +59,8 @@ jobs:
         run: |
           set -u
           tried=0
+          waits=0
+          stop=0
           rc=1
           while IFS= read -r p; do
             [ -z "$p" ] && continue
@@ -70,6 +72,22 @@ jobs:
             rc=0
             pwsh -NoProfile -File tools/yiban-cloud-sms.ps1 || rc=$?
             echo "rc=$rc"
+            if [ "$rc" -ne 0 ] && [ "$YIBAN_SMS_MODE" = "verify" ] && [ "$waits" -lt 2 ]; then
+              vcode="$(python3 -c "import json;print(json.load(open('build/sms_result.json',encoding='utf-8')).get('code',''))" 2>/dev/null || true)"
+              if [ "$vcode" = "0001" ]; then
+                waits=$((waits + 1))
+                echo "verify 返回 0001 → 等 120 秒用同一验证码重试（$waits/2）"
+                sleep 120
+                rc=0
+                pwsh -NoProfile -File tools/yiban-cloud-sms.ps1 || rc=$?
+                echo "retry rc=$rc"
+                if [ "$rc" -ne 0 ] && [ "$waits" -ge 2 ]; then
+                  vcode2="$(python3 -c "import json;print(json.load(open('build/sms_result.json',encoding='utf-8')).get('code',''))" 2>/dev/null || true)"
+                  if [ "$vcode2" = "0001" ]; then echo "0001 重试 $waits 次仍失败 → 停止重试"; stop=1; fi
+                fi
+              fi
+            fi
+            if [ "$stop" -eq 1 ]; then break; fi
             if [ "$rc" -eq 0 ]; then break; fi
             if [ "$rc" -eq 10 ] || [ "$rc" -eq 13 ]; then exit "$rc"; fi
             if [ "$tried" -ge 6 ]; then echo "已尝试 $tried 个代理均失败"; exit 12; fi
@@ -98,6 +116,20 @@ jobs:
               echo "skip $name (missing $file)"
             fi
           done
+
+      - name: verify 成功后删除 YIBAN_SMS_CODE（一次性验证码）
+        if: ${{ success() && inputs.mode == 'verify' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.YIBAN_PAT }}
+        run: |
+          set -u
+          if [ -z "${GH_TOKEN:-}" ]; then echo "未配置 YIBAN_PAT，跳过删除 YIBAN_SMS_CODE"; exit 0; fi
+          if gh secret delete YIBAN_SMS_CODE --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "YIBAN_SMS_CODE deleted"
+          else
+            echo "YIBAN_SMS_CODE delete skipped"
+          fi
 
       - name: verify 成功后执行每日任务
         if: ${{ inputs.mode == 'verify' && success() }}
@@ -135,6 +167,48 @@ jobs:
           QQ_GROUP_OPENID: ${{ secrets.QQ_GROUP_OPENID }}
         run: |
           pwsh -NoProfile -File tools/qq-notify.ps1 -Kind sms || echo "QQ 通知失败（忽略）"
+
+      - name: 等待 QQ 机器人收到验证码（网关监听，仅 send）
+        if: ${{ always() && inputs.mode == 'send' }}
+        shell: bash
+        env:
+          QQ_BOT_APPID: ${{ secrets.QQ_BOT_APPID }}
+          QQ_BOT_SECRET: ${{ secrets.QQ_BOT_SECRET }}
+          QQ_USER_OPENID: ${{ secrets.QQ_USER_OPENID }}
+          QQ_GROUP_OPENID: ${{ secrets.QQ_GROUP_OPENID }}
+        run: |
+          set -u
+          ok="$(python3 -c "import json;print(str(json.load(open('build/sms_result.json',encoding='utf-8')).get('ok','')).lower())" 2>/dev/null || true)"
+          if [ "$ok" != "true" ]; then echo "短信未发送成功（ok=$ok），跳过等待"; exit 0; fi
+          rc=0
+          pwsh -NoProfile -File tools/yiban-qq-code-wait.ps1 -TimeoutSec 420 -SendReadyNotice || rc=$?
+          echo "qq code wait rc=$rc"
+          if [ "$rc" -ne 0 ]; then
+            pwsh -NoProfile -File tools/qq-notify.ps1 -Text "⌛ 7 分钟内没有收到你回复给 QQ 机器人的验证码，本次短信登录未完成。可再触发 yiban-sms-login mode=send 重发；或把验证码发到对话里让我手动 verify。" || true
+          fi
+
+      - name: 收到验证码 → 写入 YIBAN_SMS_CODE 并触发 verify
+        if: ${{ always() && inputs.mode == 'send' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.YIBAN_PAT }}
+        run: |
+          set -u
+          if [ ! -s build/sms_code.txt ]; then echo "未收到 QQ 验证码，不触发 verify"; exit 0; fi
+          code="$(tr -d '\r\n' < build/sms_code.txt)"
+          if printf '%s' "$code" | gh secret set YIBAN_SMS_CODE --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "YIBAN_SMS_CODE set (len=${#code})"
+          else
+            echo "gh secret set YIBAN_SMS_CODE failed"; exit 0
+          fi
+          code2="$(curl -sS -o /tmp/verify_dispatch.out -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer ${{ github.token }}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/yiban-sms-login.yml/dispatches" \
+            -d '{"ref":"main","inputs":{"mode":"verify"}}')" || code2=000
+          echo "dispatch yiban-sms-login verify HTTP $code2"
+          cat /tmp/verify_dispatch.out 2>/dev/null || true
 
       - name: 短信发送失败时自动改用扫码登录（备选方案）
         if: ${{ always() && inputs.mode == 'send' }}
