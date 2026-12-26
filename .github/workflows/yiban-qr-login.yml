@@ -1,0 +1,99 @@
+name: yiban-qr-login
+
+on:
+  workflow_dispatch:
+    inputs:
+      wait_sec:
+        description: '等待扫码总时长（秒）。二维码实测约 60 秒过期，过期自动重发新码'
+        required: false
+        default: '600'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: yiban-daily
+  cancel-in-progress: false
+
+jobs:
+  qr-login:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      TZ: Asia/Shanghai
+      YIBAN_QR_WAIT_SEC: ${{ inputs.wait_sec || '600' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 扫描中国大陆出口代理
+        shell: bash
+        run: |
+          bash tools/yiban-proxy-scan.sh build/proxy || true
+          wc -l build/proxy/good.txt 2>/dev/null || true
+
+      - name: 二维码登录（QQ 发送二维码图片并轮询扫码）
+        shell: bash
+        env:
+          QQ_BOT_APPID: ${{ secrets.QQ_BOT_APPID }}
+          QQ_BOT_SECRET: ${{ secrets.QQ_BOT_SECRET }}
+          QQ_USER_OPENID: ${{ secrets.QQ_USER_OPENID }}
+          QQ_GROUP_OPENID: ${{ secrets.QQ_GROUP_OPENID }}
+        run: |
+          set -u
+          tried=0
+          rc=1
+          while IFS= read -r p; do
+            [ -z "$p" ] && continue
+            pc="$(curl -sS -m 8 --proxy "http://$p" -A 'Mozilla/5.0' -H 'platform: yiban_web' -o /dev/null -w '%{http_code}' 'https://ymm.yiban.cn/mm/security/getToken' 2>/dev/null)" || pc=000
+            [ "$pc" = "200" ] || continue
+            tried=$((tried + 1))
+            echo "=== qr-login 代理 $p (第 $tried 个) $(date '+%F %T') ==="
+            export YIBAN_PROXY="http://$p"
+            rc=0
+            pwsh -NoProfile -File tools/yiban-cloud-qr.ps1 || rc=$?
+            echo "rc=$rc"
+            if [ "$rc" -eq 0 ]; then break; fi
+            if [ "$rc" -eq 20 ] || [ "$rc" -eq 13 ]; then break; fi
+            if [ "$tried" -ge 3 ]; then echo "已尝试 $tried 个代理均失败"; break; fi
+            rc=1
+          done < build/proxy/good.txt
+          if [ "$rc" -ne 0 ]; then echo "二维码登录未成功（rc=$rc）"; exit 12; fi
+
+      - name: 扫码成功后执行每日任务
+        if: ${{ success() }}
+        shell: bash
+        env:
+          YIBAN_ACCOUNT: ${{ secrets.YIBAN_ACCOUNT }}
+          YIBAN_PASSWORD: ${{ secrets.YIBAN_PASSWORD }}
+        run: |
+          set -u
+          bash tools/yiban-cloud-run.sh
+
+      - name: 提交状态（state + status.json）
+        if: always()
+        shell: bash
+        run: |
+          set -u
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f build/yiban_run_state.json 2>/dev/null || true
+          git add -f status.json 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "状态无变化"
+            exit 0
+          fi
+          git commit -m "chore: 更新运行状态 $(date -u +%FT%TZ)"
+          git push
+
+      - name: QQ 通知
+        if: always()
+        shell: bash
+        env:
+          QQ_BOT_APPID: ${{ secrets.QQ_BOT_APPID }}
+          QQ_BOT_SECRET: ${{ secrets.QQ_BOT_SECRET }}
+          QQ_USER_OPENID: ${{ secrets.QQ_USER_OPENID }}
+          QQ_GROUP_OPENID: ${{ secrets.QQ_GROUP_OPENID }}
+        run: |
+          pwsh -NoProfile -File tools/qq-notify.ps1 -Kind qr || echo "QQ 通知失败（忽略）"
