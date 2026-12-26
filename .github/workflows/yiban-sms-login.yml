@@ -101,3 +101,14 @@ jobs:
           fi
           git commit -m "chore: 更新运行状态 $(date -u +%FT%TZ)"
           git push
+
+      - name: QQ 通知
+        if: always()
+        shell: bash
+        env:
+          QQ_BOT_APPID: ${{ secrets.QQ_BOT_APPID }}
+          QQ_BOT_SECRET: ${{ secrets.QQ_BOT_SECRET }}
+          QQ_USER_OPENID: ${{ secrets.QQ_USER_OPENID }}
+          QQ_GROUP_OPENID: ${{ secrets.QQ_GROUP_OPENID }}
+        run: |
+          pwsh -NoProfile -File tools/qq-notify.ps1 -Kind sms || echo "QQ 通知失败（忽略）"
