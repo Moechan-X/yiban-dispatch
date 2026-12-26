@@ -14,6 +14,7 @@ GitHub Actions cloud runner for the Yiban daily tasks (no local watcher / home-b
 - Headless Chrome solves the Shumei captcha directly (no proxy); set optional env `YIBAN_CAPTCHA_BROWSER_PROXY` only if Chrome should use a proxy too.
 - If login returns `717` (SMS second-factor), the run stops with `status.json.reason = login_717_sms_required`.
 - To pass `717`: dispatch workflow `yiban-sms-login` with `mode=send` (calls `sendVcodeAjax`, sends SMS to the masked phone), store the received code in repo secret `YIBAN_SMS_CODE`, then dispatch the same workflow with `mode=verify` (calls `checkVcodeAjax` + `doLoginAjax` with `is_trust=1`, then runs the daily task). Delete the `YIBAN_SMS_CODE` secret afterwards. If the first `verify` returns `SMS_BAD_CREDENTIALS code=0001`, wait ~2 minutes and re-run `verify` with the same code (the code stays valid; no need to resend).
+- Measured 2026-12-26: `is_trust=1` does NOT carry over to a fresh runner session — 10h after a successful SMS verification, a probe login from a new runner/session (no cookies) got `717` again. So expect one SMS round-trip after each token expiry (every ~24h) with the current password-login flow.
 
 ## Result
 
