@@ -30,6 +30,7 @@ APP_UA='Mozilla/5.0 (Linux; Android 14; 22081281AC; wv) AppleWebKit/537.36 (KHTM
 LOGIN_TRIES=0
 MAX_LOGIN_TRIES="${YIBAN_MAX_LOGIN_TRIES:-3}"
 STOP_REASON=""
+STOP_DETAIL=""
 
 state_line() {
   python3 - "$STATE" <<'PY'
@@ -150,6 +151,7 @@ while [ -z "$STOP_REASON" ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ] && [ "$(date +
     echo "=== 自动重登 第 $LOGIN_TRIES 次 代理 $proxy $(date '+%F %T') ==="
     pwsh -NoProfile -File "$ROOT/tools/yiban-cloud-login.ps1" > "$login_log" 2>&1
     lrc=$?
+    STOP_DETAIL=""
     grep -E '^LOGIN_|ERR' "$login_log" | tail -n 12 || true
     if [ "$lrc" = "0" ]; then
       tcheck="$(token_check "$proxy")"
@@ -162,14 +164,18 @@ while [ -z "$STOP_REASON" ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ] && [ "$(date +
       STOP_REASON=""
     elif [ "$lrc" = "10" ]; then
       STOP_REASON="login_bad_credentials"
+      STOP_DETAIL="$(grep -m1 '^LOGIN_BAD_CREDENTIALS' "$login_log" | sed -E 's/^LOGIN_BAD_CREDENTIALS[[:space:]]*//' | cut -c1-160 || true)"
       break
     elif [ "$lrc" = "11" ]; then
       STOP_REASON="login_717_sms_required"
+      STOP_DETAIL="$(grep -m1 '^LOGIN_717_SMS_REQUIRED' "$login_log" | sed -E 's/^LOGIN_717_SMS_REQUIRED[[:space:]]*//' | cut -c1-160 || true)"
       break
     elif [ "$lrc" = "13" ]; then
       STOP_REASON="login_missing_credentials"
+      STOP_DETAIL="$(grep -m1 '^LOGIN_' "$login_log" | cut -c1-160 || true)"
       break
     else
+      STOP_DETAIL="$(grep -m1 '^LOGIN_ERR' "$login_log" | cut -c1-160 || true)"
       echo "登录失败 rc=$lrc → 换代理重试"
       continue
     fi
@@ -217,9 +223,10 @@ elif [ -n "$STOP_REASON" ]; then
 else
   reason="attempts_exhausted"
 fi
-python3 - "$STATE" "$ROOT/status.json" "$result" "$attempt" "$(( $(date +%s) - START_EPOCH ))" "$reason" <<'PY'
+python3 - "$STATE" "$ROOT/status.json" "$result" "$attempt" "$(( $(date +%s) - START_EPOCH ))" "$reason" "$STOP_DETAIL" <<'PY'
 import json, os, sys, datetime
 state_path, out, result, attempt, elapsed, reason = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
+detail = sys.argv[7] if len(sys.argv) > 7 else ''
 try:
     with open(state_path, 'r', encoding='utf-8') as f:
         st = json.load(f)
@@ -236,6 +243,7 @@ data = {
     'state': result,
     'complete': result == 'succeeded',
     'reason': reason,
+    'detail': detail,
     'date': st.get('date', ''),
     'counts': counts,
     'attempts': attempt,
