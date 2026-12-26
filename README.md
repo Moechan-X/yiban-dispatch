@@ -13,7 +13,7 @@ GitHub Actions cloud runner for the Yiban daily tasks (no local watcher / home-b
 - `tools/yiban-cloud-login.ps1` exit codes: `0` ok, `10` bad credentials (`0000`/`0001`, stop at once), `11` `717` SMS verification (stop at once), `12` captcha/network/other (retry with another proxy, 3 attempts total by default), `13` missing credentials.
 - Headless Chrome solves the Shumei captcha directly (no proxy); set optional env `YIBAN_CAPTCHA_BROWSER_PROXY` only if Chrome should use a proxy too.
 - If login returns `717` (SMS second-factor), the run stops with `status.json.reason = login_717_sms_required`.
-- To pass `717`: dispatch workflow `yiban-sms-login` with `mode=send` (calls `sendVcodeAjax`, sends SMS to the masked phone), store the received code in repo secret `YIBAN_SMS_CODE`, then dispatch the same workflow with `mode=verify` (calls `checkVcodeAjax` + `doLoginAjax` with `is_trust=1`, then runs the daily task). Delete the `YIBAN_SMS_CODE` secret afterwards.
+- To pass `717`: dispatch workflow `yiban-sms-login` with `mode=send` (calls `sendVcodeAjax`, sends SMS to the masked phone), store the received code in repo secret `YIBAN_SMS_CODE`, then dispatch the same workflow with `mode=verify` (calls `checkVcodeAjax` + `doLoginAjax` with `is_trust=1`, then runs the daily task). Delete the `YIBAN_SMS_CODE` secret afterwards. If the first `verify` returns `SMS_BAD_CREDENTIALS code=0001`, wait ~2 minutes and re-run `verify` with the same code (the code stays valid; no need to resend).
 
 ## Result
 
