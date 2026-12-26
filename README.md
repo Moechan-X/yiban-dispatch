@@ -9,7 +9,8 @@ GitHub Actions cloud runner for the Yiban daily tasks (no local watcher / home-b
 ## Repository secrets
 
 - Required for automatic re-login: `YIBAN_ACCOUNT`, `YIBAN_PASSWORD`.
-- Optional: `YIBAN_COOKIE_WEB`, `YIBAN_COOKIE_YMM`, `YIBAN_TOKEN_WEB` (initial/bootstrap cookies; can become expired).
+- Optional: `YIBAN_COOKIE_WEB`, `YIBAN_COOKIE_YMM`, `YIBAN_TOKEN_WEB` (current session cookies/token; refreshed by the runner after a successful SMS-verify or QR login — see `YIBAN_PAT` below).
+- `YIBAN_PAT`: classic PAT with `repo` scope. After a successful `yiban-sms-login` (mode=verify) or `yiban-qr-login` login, the workflow uses it (`gh secret set`) to write the fresh `YIBAN_TOKEN_WEB`, `YIBAN_COOKIE_WEB`, `YIBAN_COOKIE_YMM` back to repository Secrets. So the next runs reuse the fresh token and only ask for login again once token precheck (`m.yiban.cn`) returns `106` (expired). Without this secret the runner's fresh session is lost with the workspace and every run starts from the stale Secrets token (`106` -> login -> `717`).
 - `tools/yiban-cloud-login.ps1` exit codes: `0` ok, `10` bad credentials (`0000`/`0001`, stop at once), `11` `717` SMS verification (stop at once), `12` captcha/network/other (retry with another proxy, 3 attempts total by default), `13` missing credentials.
 - Headless Chrome solves the Shumei captcha directly (no proxy); set optional env `YIBAN_CAPTCHA_BROWSER_PROXY` only if Chrome should use a proxy too.
 - If login returns `717` (SMS second-factor), the run stops with `status.json.reason = login_717_sms_required` (masked phone in `status.json.detail`). The workflow then sends a QQ notification and automatically dispatches `yiban-qr-login` (via `GITHUB_TOKEN`, needs `actions: write`).
@@ -22,6 +23,7 @@ GitHub Actions cloud runner for the Yiban daily tasks (no local watcher / home-b
 - Secrets: `QQ_BOT_APPID`, `QQ_BOT_SECRET`, `QQ_USER_OPENID` (C2C `user_openid`; or `QQ_GROUP_OPENID` for a group, optional `QQ_TARGET_TYPE=user|group`). `QQ_API_BASE` optional; default is the sandbox API `https://sandbox.api.sgroup.qq.com` (no IP whitelist; the sandbox user/group must be listed in the QQ open-platform sandbox config). `https://api.sgroup.qq.com` requires the runner IP to be whitelisted (runners change IP every run).
 - `tools/qq-bot-lib.ps1`: token via `POST https://bots.qq.com/app/getAppAccessToken` (expires_in 7200) → `POST /v2/users/{openid}/messages` (or `/v2/groups/{group_openid}/messages`) with `Authorization: QQBot <token>`, `msg_type:0` text; images upload via `POST /v2/users/{openid}/files` (base64 `file_data`, `file_type:1`) then `msg_type:7` with `media.file_info`. Message dedup uses `msg_seq`.
 - `tools/qq-notify.ps1 -Kind daily|sms|qr`: reads `status.json` / `build/sms_result.json` / `build/qr_result.json` and sends the composed message (succeeded counts / 717 masked phone / bad credentials / attempts exhausted / sms sent / sms verify failed / qr timeout ...). Never prints tokens or secrets; notification failure does not fail the job.
+- Login reminders are sent only when the run actually hits the login path: token precheck != `100` -> account login -> `717` (`login_717_sms_required`) etc. A run whose token precheck returns `100` completes the daily quota silently (only the final ✅ message).
 - `yiban-daily.yml` and `yiban-sms-login.yml` run the notify step with `if: always()` at the end; `yiban-qr-login.yml` does the same with `-Kind qr`.
 
 ## Result
