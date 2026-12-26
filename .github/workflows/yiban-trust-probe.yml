@@ -1,0 +1,52 @@
+name: yiban-trust-probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yiban-daily
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 扫描中国大陆出口代理
+        shell: bash
+        run: |
+          bash tools/yiban-proxy-scan.sh build/proxy || true
+          wc -l build/proxy/good.txt 2>/dev/null || true
+
+      - name: 账号密码登录探针（不发送短信）
+        shell: bash
+        env:
+          YIBAN_ACCOUNT: ${{ secrets.YIBAN_ACCOUNT }}
+          YIBAN_PASSWORD: ${{ secrets.YIBAN_PASSWORD }}
+        run: |
+          set -u
+          tried=0
+          final=12
+          while IFS= read -r p; do
+            [ -z "$p" ] && continue
+            pc="$(curl -sS -m 8 --proxy "http://$p" -A 'Mozilla/5.0' -H 'platform: yiban_web' -o /dev/null -w '%{http_code}' 'https://ymm.yiban.cn/mm/security/getToken' 2>/dev/null)" || pc=000
+            [ "$pc" = "200" ] || continue
+            tried=$((tried + 1))
+            echo "=== trust-probe 代理 $p (第 $tried 个) $(date '+%F %T') ==="
+            export YIBAN_PROXY="http://$p"
+            rc=0
+            pwsh -NoProfile -File tools/yiban-trust-probe.ps1 || rc=$?
+            echo "probe rc=$rc"
+            if [ "$rc" -ne 12 ]; then final=$rc; break; fi
+            if [ "$tried" -ge 6 ]; then echo "已尝试 $tried 个代理均异常"; break; fi
+          done < build/proxy/good.txt
+          echo "PROBE_FINAL rc=$final"
+          exit 0
