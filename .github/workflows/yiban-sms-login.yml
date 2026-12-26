@@ -76,6 +76,28 @@ jobs:
           done < build/proxy/good.txt
           if [ "$rc" -ne 0 ]; then echo "短信登录未成功（rc=$rc）"; exit 12; fi
 
+      - name: 会话回写 Secrets（token/cookie，供后续 run 免重登）
+        if: ${{ inputs.mode == 'verify' && success() }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.YIBAN_PAT }}
+        run: |
+          set -u
+          if [ -z "${GH_TOKEN:-}" ]; then echo "未配置 YIBAN_PAT，跳过会话回写"; exit 0; fi
+          for pair in YIBAN_TOKEN_WEB:build/token_web.txt YIBAN_COOKIE_WEB:build/cookie_web.txt YIBAN_COOKIE_YMM:build/cookie_ymm.txt; do
+            name="${pair%%:*}"
+            file="${pair#*:}"
+            if [ -s "$file" ]; then
+              if tr -d '\r\n' < "$file" | gh secret set "$name" --repo "${{ github.repository }}"; then
+                echo "secret $name updated"
+              else
+                echo "secret $name update failed"
+              fi
+            else
+              echo "skip $name (missing $file)"
+            fi
+          done
+
       - name: verify 成功后执行每日任务
         if: ${{ inputs.mode == 'verify' && success() }}
         shell: bash
