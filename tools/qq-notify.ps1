@@ -56,7 +56,7 @@ function Format-DailyReport($st) {
         'login_717_sms_required' {
             $phone = ($detail -replace '^.*message=', '').Trim()
             $ph = if ($phone -and $phone -ne $detail) { "，短信验证码将发到 $phone" } else { '' }
-            return ("⚠️ 易班每日任务 $date 未完成：登录已过期，触发短信二次验证$ph`n当前：$cl`n正在自动发送短信验证码：收到后把验证码发到对话里，我触发 verify 完成登录；若收不到短信，可回复我「扫码登录」改用二维码。")
+            return ("⚠️ 易班每日任务 $date 未完成：登录已过期，触发短信二次验证$ph`n当前：$cl`n正在自动发送短信验证码：收到后直接把 6 位验证码回复给 QQ 机器人即可自动完成登录（也可发到对话里）；若收不到短信，可回复我「扫码登录」改用二维码。")
         }
         'login_bad_credentials' {
             $d = if ($detail) { "（$detail）" } else { '' }
@@ -96,7 +96,7 @@ function Format-SmsReport {
             if ($ok -and $stage -eq 'send') {
                 $ph = [string]$sr.phone
                 $where = if ($ph) { "至 $ph" } else { '' }
-                return "📨 易班短信验证码已发送$where（一般 1 分钟内到，5 分钟内有效）。`n收到后把验证码发到对话里，我触发 verify 完成登录并跑当天任务。"
+                return "📨 易班短信验证码已发送$where（一般 1 分钟内到，5 分钟内有效）。`n收到后直接把 6 位验证码回复给 QQ 机器人即可自动完成登录；也可把验证码发到对话里手动处理。"
             }
             if ($ok) {
                 return "易班登录成功（本次未触发 717），send 模式不执行每日任务；请触发 yiban-daily 完成今日任务。"
