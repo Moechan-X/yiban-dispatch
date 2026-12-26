@@ -56,7 +56,7 @@ function Format-DailyReport($st) {
         'login_717_sms_required' {
             $phone = ($detail -replace '^.*message=', '').Trim()
             $ph = if ($phone -and $phone -ne $detail) { "，短信验证码将发到 $phone" } else { '' }
-            return ("⚠️ 易班每日任务 $date 未完成：登录已过期，触发短信二次验证$ph`n当前：$cl`n正在自动发起扫码登录：请用易班 App 扫描接下来发送的二维码；也可回复我「短信登录」走短信验证。")
+            return ("⚠️ 易班每日任务 $date 未完成：登录已过期，触发短信二次验证$ph`n当前：$cl`n正在自动发送短信验证码：收到后把验证码发到对话里，我触发 verify 完成登录；若收不到短信，可回复我「扫码登录」改用二维码。")
         }
         'login_bad_credentials' {
             $d = if ($detail) { "（$detail）" } else { '' }
@@ -101,7 +101,7 @@ function Format-SmsReport {
             if ($ok) {
                 return "易班登录成功（本次未触发 717），send 模式不执行每日任务；请触发 yiban-daily 完成今日任务。"
             }
-            return ("❌ 易班短信验证码发送失败：code=$([string]$sr.code) $([string]$sr.message)")
+            return ("❌ 易班短信验证码发送失败：code=$([string]$sr.code) $([string]$sr.message)`n正在自动改用扫码登录（见后续二维码消息）；也可稍后重试 yiban-sms-login -f mode=send。")
         }
         if ($mode -eq 'verify') {
             if (-not $ok) {
