@@ -46,13 +46,13 @@ jobs:
             if [ "$code" != "200" ]; then echo "proxy#$n skip(ymm=$code)"; continue; fi
             body="$(curl -sS -m 15 --proxy "http://$p" -A "$APP_UA" -H 'clientType: 1' -H 'appVersion: 5.2.4' -H 'platform: android' -H 'Accept: application/json' "https://m.yiban.cn/api/v4/checkin/question?access_token=$TOK" 2>/dev/null || true)"
             out="$(printf '%s' "$body" | python3 -c '
-import json, sys
-try:
-    j = json.load(sys.stdin)
-    print(str(j.get("response")) + "|" + str(j.get("message", "")).replace("\n", " ")[:80])
-except Exception:
-    print("parse_error|")
-')"
+          import json, sys
+          try:
+              j = json.load(sys.stdin)
+              print(str(j.get("response")) + "|" + str(j.get("message", "")).replace("\n", " ")[:80])
+          except Exception:
+              print("parse_error|")
+          ')"
             echo "proxy#$n precheck=$out"
             case "$out" in
               100\|*) echo "TOKEN_VALID"; break ;;
