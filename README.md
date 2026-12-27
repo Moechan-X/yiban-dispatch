@@ -2,7 +2,7 @@
 
 GitHub Actions cloud runner for the Yiban daily tasks (no local watcher / home-broadband runner).
 
-- `.github/workflows/yiban-daily.yml`: runs daily at `04:00 UTC` (北京时间 12:00) and on manual `workflow_dispatch`.
+- `.github/workflows/yiban-daily.yml`: triggered automatically every day around 12:00 Beijing time by the Cloudflare Worker in `cloudflare/` (12:02, 12:32, 13:02, 14:02), with GitHub `schedule` fallback slots at 12:17 / 14:47 / 17:17 and manual `workflow_dispatch`.
 - `tools/yiban-cloud-run.sh`: scans public China-egress HTTP proxies, prechecks the `yiban_user_token`, and runs `tools/yiban-daily.ps1` through a working proxy.
 - Token expiry (about 24 h): when `m.yiban.cn/api/v4/...` returns `106`, the runner automatically logs in with account/password (`tools/yiban-cloud-login.ps1`), solves the Shumei captcha with headless Chrome, saves fresh cookies for the runner, and resumes the daily quota.
 

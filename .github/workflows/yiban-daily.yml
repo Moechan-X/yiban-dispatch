@@ -2,8 +2,14 @@ name: yiban-daily
 
 on:
   schedule:
-    # UTC 04:00 = 北京时间 12:00
-    - cron: '0 4 * * *'
+    # 主触发：Cloudflare Worker 每天 12:02 起自动调用 workflow_dispatch。
+    # 以下为 GitHub 内置兜底：避开整点，降低 schedule 延迟/丢弃的影响。
+    # UTC 04:17 = 北京时间 12:17
+    - cron: '17 4 * * *'
+    # UTC 06:47 = 北京时间 14:47
+    - cron: '47 6 * * *'
+    # UTC 09:17 = 北京时间 17:17
+    - cron: '17 9 * * *'
   workflow_dispatch:
 
 permissions:
