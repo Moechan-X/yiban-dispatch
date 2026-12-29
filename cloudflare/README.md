@@ -19,8 +19,9 @@ from `yiban-daily.yml`, because GitHub can delay them by hours and make them fir
 On every trigger the Worker:
 
 1. Lists today's (Beijing date) runs of `yiban-daily.yml` via the GitHub API.
-2. If any run is queued/running, or already completed with `success`, it does nothing.
-3. Otherwise it calls `workflow_dispatch` on `main` to start the daily task.
+2. If any run is queued/running, it does nothing.
+3. If a run completed with `success`, it reads `status.json` from `main`; it does nothing only when `status.json` says today's date is already `complete=true`. A partial run (for example, login failed) does not block the noon dispatch.
+4. Otherwise it calls `workflow_dispatch` on `main` to start the daily task.
 
 Because there is only one trigger per day, a failed run is not retried automatically;
 manual `workflow_dispatch` remains available if needed.
@@ -29,7 +30,7 @@ manual `workflow_dispatch` remains available if needed.
 
 | Name | Description |
 | --- | --- |
-| `GITHUB_PAT` | Fine-grained PAT scoped to `Moechan-X/yiban-dispatch`, repository permission **Actions: Read and write** (Metadata: Read-only is automatic). |
+| `GITHUB_PAT` | Fine-grained PAT scoped to `Moechan-X/yiban-dispatch`, repository permissions **Actions: Read and write** and **Contents: Read** (to read `status.json`; Metadata: Read-only is automatic). |
 
 Never commit the token or put it in `wrangler.toml`; store it with
 `wrangler secret put GITHUB_PAT`.

@@ -2,10 +2,12 @@
  * External daily scheduler for Moechan-X/yiban-dispatch.
  *
  * Cloudflare Cron Trigger invokes `scheduled()`. The Worker checks whether
- * today's (Beijing time) yiban-daily workflow run already exists and is
- * queued/running/successful. If not, it calls GitHub's workflow_dispatch API.
+ * today's (Beijing time) yiban-daily workflow run is queued/running, or whether
+ * today's status.json is already complete. If not, it calls GitHub's
+ * workflow_dispatch API.
  *
- * Required secret: GITHUB_PAT (fine-grained PAT, Actions: Read and write).
+ * Required secret: GITHUB_PAT (fine-grained PAT, Actions: Read and write,
+ * Contents: Read).
  */
 
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -42,10 +44,29 @@ function githubHeaders(token, extra = {}) {
   };
 }
 
-function isHandledRun(run) {
-  // queued / in_progress / waiting / requested / pending / action_required ...
-  if (run.status !== 'completed') return true;
-  return run.conclusion === 'success';
+function beijingDateString(nowMs) {
+  return new Date(nowMs + BEIJING_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+async function fetchStatus(cfg) {
+  const url =
+    `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}` +
+    `/contents/status.json?ref=${encodeURIComponent(cfg.ref)}`;
+
+  const res = await fetch(url, { headers: githubHeaders(cfg.token) });
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 300);
+    throw new Error(`GitHub get status.json failed: HTTP ${res.status} ${detail}`);
+  }
+
+  const data = await res.json();
+  if (!data || data.encoding !== 'base64' || typeof data.content !== 'string') {
+    throw new Error('GitHub get status.json failed: unexpected response');
+  }
+
+  const binary = atob(data.content.replace(/\s+/g, ''));
+  const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(bytes));
 }
 
 async function fetchTodayRuns(cfg, sinceMs) {
@@ -116,15 +137,48 @@ export async function runScheduler(env, nowMs = Date.now()) {
   const sinceIso = new Date(sinceMs).toISOString();
 
   const runs = await fetchTodayRuns(cfg, sinceMs);
-  const handledRuns = runs.filter(isHandledRun);
+  const activeRuns = runs.filter((run) => run.status !== 'completed');
+  const successfulRuns = runs.filter(
+    (run) => run.status === 'completed' && run.conclusion === 'success',
+  );
+  const today = beijingDateString(nowMs);
 
-  if (handledRuns.length > 0) {
+  let alreadyComplete = false;
+  if (successfulRuns.length > 0) {
+    try {
+      const status = await fetchStatus(cfg);
+      alreadyComplete = Boolean(
+        status && status.date === today && status.complete === true,
+      );
+      console.log(
+        JSON.stringify({
+          event: 'status_checked',
+          date: status && status.date,
+          complete: status && status.complete,
+          runId: status && status.runId,
+        }),
+      );
+    } catch (err) {
+      // A successful run exists but status.json cannot be read: skip to avoid a duplicate trigger.
+      alreadyComplete = true;
+      console.log(
+        JSON.stringify({
+          event: 'status_unavailable',
+          error: String(err).slice(0, 300),
+          fallback: 'skip',
+        }),
+      );
+    }
+  }
+
+  if (activeRuns.length > 0 || alreadyComplete) {
+    const reason = activeRuns.length > 0 ? 'run_in_progress_today' : 'already_complete_today';
     console.log(
       JSON.stringify({
         event: 'skip',
-        reason: 'already_handled_today',
+        reason,
         since: sinceIso,
-        runs: handledRuns.map((run) => ({
+        runs: runs.map((run) => ({
           id: run.id,
           event: run.event,
           status: run.status,
@@ -133,7 +187,7 @@ export async function runScheduler(env, nowMs = Date.now()) {
         })),
       }),
     );
-    return { action: 'skipped', since: sinceIso, handledRuns: handledRuns.length };
+    return { action: 'skipped', since: sinceIso, reason };
   }
 
   const { attempt } = await dispatchWorkflow(cfg);
