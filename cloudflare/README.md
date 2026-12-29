@@ -7,14 +7,14 @@ or dropped entirely. This Worker acts as an external cron trigger instead.
 
 ## Behavior
 
-Cron triggers (UTC → Beijing time, UTC+8):
+Cron trigger (UTC → Beijing time, UTC+8):
 
 | UTC cron | Beijing time |
 | --- | --- |
-| `2 4 * * *` | 12:02 |
-| `32 4 * * *` | 12:32 |
-| `2 5 * * *` | 13:02 |
-| `2 6 * * *` | 14:02 |
+| `0 4 * * *` | 12:00 |
+
+This is the only automatic trigger. GitHub's built-in `schedule` triggers were removed
+from `yiban-daily.yml`, because GitHub can delay them by hours and make them fire at night.
 
 On every trigger the Worker:
 
@@ -22,8 +22,8 @@ On every trigger the Worker:
 2. If any run is queued/running, or already completed with `success`, it does nothing.
 3. Otherwise it calls `workflow_dispatch` on `main` to start the daily task.
 
-The workflow itself is idempotent, so the later GitHub `schedule` fallback slots
-(12:17 / 14:47 / 17:17 Beijing) exit quickly when the daily quota is already complete.
+Because there is only one trigger per day, a failed run is not retried automatically;
+manual `workflow_dispatch` remains available if needed.
 
 ## Secret
 
@@ -54,7 +54,7 @@ line with `event: "skip"` or `event: "dispatched"`; view them under Workers & Pa
 ```powershell
 wrangler dev --test-scheduled
 # then, in another terminal:
-curl "http://localhost:8787/__scheduled?cron=2+4+*+*+*"
+curl "http://localhost:8787/__scheduled?cron=0+4+*+*+*"
 ```
 
 For local tests create an untracked `.dev.vars` file containing `GITHUB_PAT=...`.
