@@ -264,6 +264,28 @@ function Get-CookieSession {
     } catch { return $null }
 }
 
+function New-YbTrustDeviceSession {
+    # 用 is_trust=1 登录时服务端下发的受信设备 cookie（yiban_trust_device / yiban_trust_device_<hash>）建立登录会话。
+    # 只带这两个 cookie、不带旧的 yiban_user_token / YB_SSID：
+    # - GET /login 不会因为已登录而跳转首页，仍能取到 RSA 公钥与 keysTime；
+    # - doLoginAjax 能识别受信设备，直接返回 code=200 并重新签发受信设备 cookie，跳过 717 短信二次验证。
+    # cookie 文件缺失或没有受信 cookie 时返回空会话（此时登录会走 717 短信流程）。
+    param([string]$CookieFile, [string]$CookieHost = 'www.yiban.cn')
+    $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+    if (-not (Test-Path -LiteralPath $CookieFile)) { return $s }
+    try {
+        $ck = (Get-Content -LiteralPath $CookieFile -Raw -Encoding UTF8).Trim()
+        foreach ($pair in ($ck -split ';\s*')) {
+            $kv = $pair -split '=', 2
+            if ($kv.Count -ne 2) { continue }
+            $name = $kv[0].Trim()
+            if ($name -notlike 'yiban_trust_device*') { continue }
+            try { $s.Cookies.Add((New-Object System.Net.Cookie($name, $kv[1].Trim(), '/', $CookieHost))) } catch { }
+        }
+    } catch { }
+    return $s
+}
+
 function Get-QrLoginInfo {
     param($session)
     try {
