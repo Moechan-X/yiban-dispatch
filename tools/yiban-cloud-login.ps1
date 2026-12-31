@@ -8,6 +8,9 @@
 # 背景：yiban_user_token 约 24 小时过期（2026-12-25 实测：12-24 23:22 登录，12-25 22:34 仍有效，
 #       23:31 起 m.yiban.cn / ymm 均返回 106；同一份 YB_SSID 的 getLogin 仍 isLogin=True）。
 #       所以每天 06:30 的任务在 token 预检失败后必须自动重新登录。
+# 免短信：2026-12-31 实测，仅携带 build\cookie_web.txt 里的 yiban_trust_device* cookie 时，
+#       doLoginAjax 返回 code=200（不触发 717），并重新签发有效期约 180 天的受信设备 cookie。
+#       因此 workflow 会自动把登录后的 cookie_web.txt / cookie_ymm.txt / token_web.txt 回写 Secrets。
 #
 # 前置：YIBAN_ACCOUNT / YIBAN_PASSWORD 通过环境变量传入；YIBAN_PROXY 已 export
 #       （登录页等 PowerShell 请求走 YIBAN_PROXY；数美图像题的 Chrome 默认直连，
@@ -35,7 +38,12 @@ if ([string]::IsNullOrWhiteSpace($Account) -or [string]::IsNullOrWhiteSpace($Pas
 
 . (Join-Path $here 'yiban-session.ps1')
 
-$session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+# 复用 build\cookie_web.txt 里的受信设备 cookie：runner 每次都是全新会话，但带上
+# 之前 is_trust=1 登录签发的 yiban_trust_device* 后，账号密码+图形验证码登录可直接通过，不再触发 717 短信。
+$cookieFile = Join-Path $script:YbBuildDir 'cookie_web.txt'
+$session = New-YbTrustDeviceSession -CookieFile $cookieFile
+$trustCount = @($session.Cookies.GetCookies([Uri]$script:YbWebBase) | Where-Object { $_.Name -like 'yiban_trust_device*' }).Count
+Write-Output ("LOGIN_TRUST_COOKIES count=" + $trustCount)
 $res = $null
 try {
     $res = Invoke-AccountLogin -account $Account -password $Password -session $session
