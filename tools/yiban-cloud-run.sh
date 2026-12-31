@@ -31,6 +31,9 @@ LOGIN_TRIES=0
 MAX_LOGIN_TRIES="${YIBAN_MAX_LOGIN_TRIES:-3}"
 STOP_REASON=""
 STOP_DETAIL=""
+# 自动重登成功标记：workflow 据此把新签发的受信设备 cookie / token 回写 Secrets
+LOGIN_MARKER="$ROOT/build/auto_login_ok"
+rm -f "$LOGIN_MARKER"
 
 state_line() {
   python3 - "$STATE" <<'PY'
@@ -161,6 +164,8 @@ while [ -z "$STOP_REASON" ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ] && [ "$(date +
         echo "!!! 登录成功但 token 预检仍失败 → 换代理重试"
         continue
       fi
+      : > "$LOGIN_MARKER"
+      echo "自动重登成功，已标记会话待回写 Secrets"
       STOP_REASON=""
     elif [ "$lrc" = "10" ]; then
       STOP_REASON="login_bad_credentials"
