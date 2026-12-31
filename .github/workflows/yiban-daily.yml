@@ -56,6 +56,29 @@ jobs:
           set -u
           bash tools/yiban-cloud-run.sh
 
+      - name: 自动重登成功后回写会话 Secrets（续期受信设备免短信）
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.YIBAN_PAT }}
+        run: |
+          set -u
+          if [ ! -f build/auto_login_ok ]; then echo "本次未触发自动重登，跳过会话回写"; exit 0; fi
+          if [ -z "${GH_TOKEN:-}" ]; then echo "未配置 YIBAN_PAT，跳过会话回写"; exit 0; fi
+          for pair in YIBAN_TOKEN_WEB:build/token_web.txt YIBAN_COOKIE_WEB:build/cookie_web.txt YIBAN_COOKIE_YMM:build/cookie_ymm.txt; do
+            name="${pair%%:*}"
+            file="${pair#*:}"
+            if [ -s "$file" ]; then
+              if tr -d '\r\n' < "$file" | gh secret set "$name" --repo "${{ github.repository }}"; then
+                echo "secret $name updated"
+              else
+                echo "secret $name update failed"
+              fi
+            else
+              echo "skip $name (missing $file)"
+            fi
+          done
+
       - name: 提交状态（state + status.json）
         if: always()
         shell: bash
