@@ -1,18 +1,18 @@
 {
-  "updatedAt": "2026-12-30T05:08:09Z",
+  "updatedAt": "2026-12-31T04:15:10Z",
   "mode": "github-actions-cloud-proxy",
-  "runId": "52676920501",
-  "state": "succeeded",
-  "complete": true,
-  "reason": "complete",
-  "detail": "",
-  "date": "2026-12-30",
+  "runId": "52897970715",
+  "state": "partial",
+  "complete": false,
+  "reason": "login_717_sms_required",
+  "detail": "message=180****6037",
+  "date": "2026-12-31",
   "counts": {
     "signin": 1,
     "like": 30,
-    "comment": 30,
-    "post": 20
+    "comment": 5,
+    "post": 4
   },
-  "attempts": 4,
-  "elapsedSec": 3298
+  "attempts": 1,
+  "elapsedSec": 866
 }
